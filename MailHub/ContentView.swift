@@ -90,71 +90,84 @@ struct ImportPreviewView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
     let result: ImportResult
+    @State private var importedEmails: Set<String> = []
+    @State private var showAll = false
+
+    /// 尚未导入的账号
+    private var pending: [MailAccount] {
+        result.accounts.filter { !importedEmails.contains($0.email) }
+    }
+    private var shown: [MailAccount] {
+        showAll ? pending : Array(pending.prefix(30))
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 Section("识别结果") {
-                    HStack {
-                        Text("识别到账号")
-                        Spacer()
-                        Text("\(result.accounts.count) 个").foregroundStyle(.green)
-                    }
-                    HStack {
-                        Text("跳过无效行")
-                        Spacer()
-                        Text("\(result.skipped) 行").foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Text("重复账号")
-                        Spacer()
-                        Text("\(result.duplicates) 个").foregroundStyle(.orange)
-                    }
-                    HStack {
-                        Text("含 OAuth 令牌")
-                        Spacer()
-                        Text("\(result.withToken) 个")
-                            .foregroundStyle(result.withToken > 0 ? .green : .secondary)
-                    }
+                    HStack { Text("识别到账号"); Spacer(); Text("\(result.accounts.count) 个").foregroundStyle(.green) }
+                    HStack { Text("已导入"); Spacer(); Text("\(importedEmails.count) 个").foregroundStyle(.blue) }
+                    HStack { Text("待导入"); Spacer(); Text("\(pending.count) 个").foregroundStyle(.orange) }
+                    HStack { Text("跳过无效行"); Spacer(); Text("\(result.skipped) 行").foregroundStyle(.secondary) }
                 }
-                Section(result.accounts.count > 30 ? "账号列表（前 30 条，共 \(result.accounts.count) 条）" : "账号列表（密码已隐藏）") {
-                    ForEach(result.accounts.prefix(30)) { account in
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack {
-                                Text(account.email)
-                                    .font(.system(size: 14, weight: .medium))
-                                if !account.oauthToken.isEmpty {
-                                    Text("OAuth2")
-                                        .font(.caption2)
-                                        .padding(.horizontal, 5)
-                                        .background(Color.green.opacity(0.15))
-                                        .cornerRadius(4)
+
+                Section(pending.isEmpty ? "全部导入完成" : (showAll ? "账号列表（点 ＋ 逐个添加）" : "账号列表（前 30 条）")) {
+                    ForEach(shown) { account in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(account.email)
+                                        .font(.system(size: 14, weight: .medium))
+                                    if !account.oauthToken.isEmpty {
+                                        Text("OAuth2").font(.caption2)
+                                            .padding(.horizontal, 5)
+                                            .background(Color.green.opacity(0.15))
+                                            .cornerRadius(4)
+                                    }
                                 }
+                                Text("\(account.protocolType.rawValue) · \(account.host):\(account.port)")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
-                            Text("\(account.protocolType.rawValue) · \(account.host):\(account.port)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                importOne(account)
+                            } label: {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(.blue)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 3)
+                    }
+                    if pending.count > 30 && !showAll {
+                        Button("显示全部 \(pending.count) 条（列表较长会略卡）") { showAll = true }
                     }
                 }
+
                 Section {
-                    Button {
-                        let added = store.commitPendingImport()
-                        if added == 0 { store.log("导入：账号均已存在，未新增") }
-                        dismiss()
-                    } label: {
-                        Label("确认导入 \(result.accounts.count) 个账号", systemImage: "checkmark.circle.fill")
+                    Button("导入全部剩余 \(pending.count) 个") {
+                        let added = store.addAccounts(pending)
+                        importedEmails.formUnion(pending.map { $0.email })
+                        if added == 0 { store.log("账号均已存在，未新增") }
                     }
-                    .disabled(result.accounts.isEmpty)
-                    Button("取消") {
+                    .disabled(pending.isEmpty)
+                    Button("完成") {
                         store.pendingImport = nil
                         dismiss()
                     }
                 }
             }
-            .navigationTitle("TXT 导入预览")
+            .navigationTitle("逐个导入账号")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func importOne(_ account: MailAccount) {
+        let added = store.addAccounts([account])
+        importedEmails.insert(account.email)
+        if added == 0 {
+            store.log("\(account.email) 已存在，跳过")
         }
     }
 }
