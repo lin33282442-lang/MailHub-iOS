@@ -1,6 +1,18 @@
 import Foundation
 import Network
 
+private final class Flag {
+    private let lock = NSLock()
+    private var value = false
+    func setIfFirst() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if value { return false }
+        value = true
+        return true
+    }
+}
+
 enum IMAPError: Error {
     case notConnected
     case timeout
@@ -37,25 +49,23 @@ final class IMAPClient {
         self.connection = connection
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            var finished = false
+            let finished = Flag()
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + timeout)
             timer.setEventHandler {
-                guard !finished else { return }
-                finished = true
+                guard finished.setIfFirst() else { return }
                 continuation.resume(throwing: IMAPError.timeout)
             }
             timer.resume()
 
             connection.stateUpdateHandler = { state in
-                guard !finished else { return }
                 switch state {
                 case .ready:
-                    finished = true
+                    guard finished.setIfFirst() else { return }
                     timer.cancel()
                     continuation.resume()
                 case .failed(let error), .waiting(let error):
-                    finished = true
+                    guard finished.setIfFirst() else { return }
                     timer.cancel()
                     continuation.resume(throwing: error)
                 default:
@@ -263,7 +273,7 @@ final class IMAPClient {
             guard let d = data else { continue }
             let decoded = String(decoding: d, as: UTF8.self)
             let nsString = result as NSString
-            let nsRange = NSRange(match.range, in: result)
+            let nsRange = match.range
             if nsRange.location + nsRange.length <= nsString.length {
                 result = nsString.replacingCharacters(in: nsRange, with: decoded)
             }
