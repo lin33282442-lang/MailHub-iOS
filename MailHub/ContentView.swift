@@ -21,31 +21,29 @@ struct AccountsView: View {
     @EnvironmentObject var store: AppStore
     @State private var showingAdd = false
 
-    private var accountsToolbar: ToolbarItemGroup<TopBarTrailingPlacement, some View> {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Button {
-                Task { await store.checkAllAccounts() }
-            } label: {
-                Label("检测", systemImage: "bolt")
-            }
-            Button { showingAdd = true } label: {
-                Label("添加", systemImage: "plus")
-            }
-        }
-    }
-
     var body: some View {
         NavigationStack {
             List {
-                ForEach(store.accounts) { account in
-                    AccountRow(account: account)
+                Section {
+                    Button {
+                        Task { await store.checkAllAccounts() }
+                    } label: {
+                        Label("批量检测全部账号", systemImage: "bolt.fill")
+                    }
+                    Button { showingAdd = true } label: {
+                        Label("添加邮箱账号", systemImage: "plus.circle.fill")
+                    }
                 }
-                .onDelete { indexSet in
-                    for index in indexSet { store.deleteAccount(store.accounts[index]) }
+                Section("账号列表") {
+                    ForEach(store.accounts) { account in
+                        AccountRow(account: account)
+                    }
+                    .onDelete { indexSet in
+                        for index in indexSet { store.deleteAccount(store.accounts[index]) }
+                    }
                 }
             }
             .navigationTitle("账号管理")
-            .toolbar { accountsToolbar }
             .sheet(isPresented: $showingAdd) {
                 AddAccountView().environmentObject(store)
             }
@@ -54,7 +52,7 @@ struct AccountsView: View {
                     ContentUnavailableView(
                         "还没有账号",
                         systemImage: "envelope.badge",
-                        description: Text("点右上角 + 添加邮箱账号")
+                        description: Text("点上方「添加邮箱账号」开始")
                     )
                 }
             }
@@ -137,18 +135,19 @@ struct AddAccountView: View {
                 Section("备注") {
                     TextField("可选", text: $remark)
                 }
+                Section {
+                    Button {
+                        save()
+                        dismiss()
+                    } label: {
+                        Label("保存账号", systemImage: "checkmark.circle.fill")
+                    }
+                    .disabled(email.isEmpty || password.isEmpty || host.isEmpty)
+                    Button("取消") { dismiss() }
+                }
             }
             .navigationTitle("添加账号")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save(); dismiss() }
-                        .disabled(email.isEmpty || password.isEmpty || host.isEmpty)
-                }
-            }
         }
     }
 
@@ -178,17 +177,6 @@ struct MailsView: View {
         case attachment = "有附件"
     }
 
-    private var mailToolbar: ToolbarItemGroup<TopBarTrailingPlacement, some View> {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Button {
-                Task { await store.syncMessages() }
-            } label: {
-                Label("同步", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .disabled(store.isSyncing)
-        }
-    }
-
     private var filtered: [MailMessage] {
         var result = store.messages
         if !searchText.isEmpty {
@@ -210,14 +198,25 @@ struct MailsView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
 
-                List(filtered) { message in
-                    MailRow(message: message)
+                List {
+                    Section {
+                        Button {
+                            Task { await store.syncMessages() }
+                        } label: {
+                            Label(store.isSyncing ? "同步中…" : "同步邮件", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .disabled(store.isSyncing)
+                    }
+                    Section("邮件列表") {
+                        ForEach(filtered) { message in
+                            MailRow(message: message)
+                        }
+                    }
                 }
-                .listStyle(.plain)
+                .listStyle(.insetGrouped)
             }
             .navigationTitle("邮件")
             .searchable(text: $searchText, prompt: "关键词 / 发件人 / 账号")
-            .toolbar { mailToolbar }
             .overlay {
                 if store.messages.isEmpty && !store.isSyncing {
                     ContentUnavailableView(
