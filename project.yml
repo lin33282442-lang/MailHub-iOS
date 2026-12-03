@@ -50,3 +50,22 @@ targets:
         NSAllowsArbitraryLoads: true
       UIFileSharingEnabled: true
       LSSupportsOpeningDocumentsInPlace: true
+      CFBundleDocumentTypes:
+        - CFBundleTypeName: "Text File"
+          CFBundleTypeRole: Viewer
+          LSHandlerRank: Alternate
+          LSItemContentTypes:
+            - public.plain-text
+            - public.text
+            - public.comma-separated-values-text
+        - CFBundleTypeName: "Excel Spreadsheet"
+          CFBundleTypeRole: Viewer
+          LSHandlerRank: Alternate
+          LSItemContentTypes:
+            - org.openxmlformats.spreadsheetml.sheet
+            - com.microsoft.excel.xls
+        - CFBundleTypeName: "Data File"
+          CFBundleTypeRole: Viewer
+          LSHandlerRank: Alternate
+          LSItemContentTypes:
+            - public.data
