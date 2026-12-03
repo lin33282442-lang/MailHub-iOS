@@ -495,25 +495,58 @@ private struct CopyRow: View {
     }
 }
 
-// MARK: - 姓名：大写字母处分割，段间留白（可逐行复制）
+// MARK: - 姓名：大写字母处分割、分行留白，但整块点击复制完整姓名
 
 private struct NameRows: View {
     let name: String
+    @State private var flashed = false
+
     private var parts: [String] { ProfileGenerator.nameParts(name) }
+    private var joined: String { parts.joined(separator: " ") }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if parts.isEmpty {
-                CopyRow(label: "姓名", value: "")
-            } else {
-                ForEach(parts.indices, id: \.self) { idx in
-                    CopyRow(label: idx == 0 ? "姓名" : "", value: parts[idx])
-                    if idx < parts.count - 1 {
-                        Color.clear.frame(height: 16)   // 分割后的「空行」
+        Button {
+            guard !joined.isEmpty else { return }
+            UIPasteboard.general.string = joined
+            flashed = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { flashed = false }
+        } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Text("姓名")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 56, alignment: .leading)
+                    .padding(.top, 3)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    if parts.isEmpty {
+                        Text("—")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(parts.indices, id: \.self) { idx in
+                            Text(parts[idx])
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.primary)
+                            if idx < parts.count - 1 {
+                                Color.clear.frame(height: 16)   // 分割后的「空行」
+                            }
+                        }
                     }
                 }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: flashed ? "checkmark.circle.fill" : "doc.on.doc")
+                    .imageScale(.small)
+                    .foregroundStyle(flashed ? .green : .blue)
+                    .padding(.top, 3)
             }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(joined.isEmpty)
     }
 }
 
