@@ -59,6 +59,7 @@ enum AccountImporter {
 
             var password: String
             var token = ""
+            var clientId = ""
             var customHost: String? = nil
 
             if tail.contains("----") {
@@ -68,14 +69,16 @@ enum AccountImporter {
                     .filter { !$0.isEmpty }
 
                 password = parts.first ?? ""
-                // 第三段可能是 UUID 或自定义主机
+                // 第三段：UUID（client_id）或自定义 IMAP 主机
                 if parts.count >= 2 {
                     let third = parts[1]
                     if isHostLike(third) {
                         customHost = third
+                    } else if isUUID(third) {
+                        clientId = third
                     }
                 }
-                // 第四段及以后：最长的那段视为 OAuth 令牌（通常远超 40 字符）
+                // 第四段及以后：最长的那段视为 refresh_token（通常远超 40 字符）
                 let candidates = parts.dropFirst(2)
                 if let longest = candidates.max(by: { $0.count < $1.count }), longest.count >= 40 {
                     token = longest
@@ -120,11 +123,19 @@ enum AccountImporter {
             )
             if !token.isEmpty {
                 account.oauthToken = token
+                account.clientId = clientId
                 result.withToken += 1
             }
             result.accounts.append(account)
         }
         return result
+    }
+
+    /// 判断是否为 UUID 格式（OAuth2 client_id）
+    private static func isUUID(_ value: String) -> Bool {
+        guard value.count == 36 else { return false }
+        let pattern = "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+        return value.range(of: pattern, options: .regularExpression) != nil
     }
 
     private static func isHostLike(_ value: String) -> Bool {
