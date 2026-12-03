@@ -15,7 +15,7 @@ enum TokenRefreshError: LocalizedError {
             return "换取令牌失败 HTTP \(code): \(String(body.prefix(200)))"
         case .noAccessToken(let msg): return "未获取到 access_token: \(msg)"
         case .network(let endpoint, let e):
-            return "连接微软令牌端点失败（\(host(of: endpoint)））：\(e.localizedDescription)"
+            return "连接微软令牌端点失败（\(host(of: endpoint))）：\(e.localizedDescription)"
         }
     }
 
