@@ -6,7 +6,7 @@ enum TokenRefreshError: LocalizedError {
     case invalidEndpoint
     case httpStatus(Int, String)
     case noAccessToken(String)
-    case network(Error)
+    case network(endpoint: String, Error)
 
     var errorDescription: String? {
         switch self {
@@ -14,8 +14,13 @@ enum TokenRefreshError: LocalizedError {
         case .httpStatus(let code, let body):
             return "换取令牌失败 HTTP \(code): \(String(body.prefix(200)))"
         case .noAccessToken(let msg): return "未获取到 access_token: \(msg)"
-        case .network(let e): return "网络错误: \(e.localizedDescription)"
+        case .network(let endpoint, let e):
+            return "连接微软令牌端点失败（\(host(of: endpoint)））：\(e.localizedDescription)"
         }
+    }
+
+    private func host(of endpoint: String) -> String {
+        URL(string: endpoint)?.host ?? endpoint
     }
 }
 
@@ -121,7 +126,7 @@ enum TokenRefresher {
         do {
             (data, response) = try await URLSession.shared.data(for: request)
         } catch {
-            throw TokenRefreshError.network(error)
+            throw TokenRefreshError.network(endpoint: endpoint, error)
         }
 
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

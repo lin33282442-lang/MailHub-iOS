@@ -69,7 +69,7 @@ apple-magnifier://install?url=https://你的地址/MailHub.ipa
 **主格式（4 段，`----` 分隔）**：
 
 ```
-邮箱----密码----UUID----OAuth2令牌
+邮箱----密码----client_id----refresh_token
 ```
 
 真实样例：
@@ -78,8 +78,13 @@ McnabbSolymani596@hotmail.com----lqnxuvz4125----9e5f94bc-e8a4-4e73-b8be-63364c29
 ```
 
 解析规则：
-- 第 1 段：邮箱地址；第 2 段：密码；第 3 段：UUID（自动忽略）；第 4 段：OAuth2 访问令牌
-- 有令牌的账号自动走 **XOAUTH2** 认证（Hotmail/Outlook/Gmail 已关闭密码登录，必须用令牌）
+- 第 1 段：邮箱地址；第 2 段：密码（微软 IMAP 实际不用）
+- 第 3 段：UUID 格式的 **client_id**（OAuth 应用 ID）
+- 第 4 段：**refresh_token**（`M.C508_BAY...` / `M.R3_BAY...` 开头，长期有效）
+- **认证流程**：先用 client_id + refresh_token 向微软端点换取短期 `access_token`，再用后者走 **XOAUTH2** 登录 IMAP。refresh_token 不能直接当 access_token 用（那样会认证失败）
+- 换 token 依次尝试 `login.microsoftonline.com/consumers/oauth2/v2.0/token`（带 IMAP scope）与 `login.live.com/oauth20_token.srf`（旧端点），成功后内存缓存 50 分钟
+- 若日志显示笼统的 `The operation couldn't be completed (Network...)`：请升级到新版本后看具体阶段——`换取 access_token 失败` 表示手机到微软令牌端点不通；`连接 IMAP 服务器失败` 表示到 `outlook.office365.com:993` 不通；两者通常换 Wi-Fi/蜂窝网络即可排除本地网络限制。
+- 重新导入同一账号会**更新**其 client_id/refresh_token（旧版导入缺 client_id 的账号，重导一次即可修复）
 - 第三段若形如 `imap.xxx.com` 则作为自定义 IMAP 主机
 - 根据域名推断主机：hotmail/outlook/live → `outlook.office365.com:993`，QQ/163/Gmail/新浪/iCloud 等同理
 

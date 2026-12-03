@@ -2,6 +2,23 @@ import Foundation
 import SwiftUI
 import Security
 
+private enum AuthStageError: LocalizedError {
+    case imapConnect(host: String, port: Int, Error)
+    case tokenExchange(String, Error)
+    case imapLogin(String, Error)
+
+    var errorDescription: String? {
+        switch self {
+        case .imapConnect(let host, let port, let error):
+            return "连接 IMAP 服务器 \(host):\(port) 失败：\(error.localizedDescription)"
+        case .tokenExchange(let email, let error):
+            return "邮箱 \(email) 换取 access_token 失败：\(error.localizedDescription)"
+        case .imapLogin(let email, let error):
+            return "邮箱 \(email) 的 IMAP OAuth2 登录失败：\(error.localizedDescription)"
+        }
+    }
+}
+
 final class AppStore: ObservableObject {
     @Published var accounts: [MailAccount] = []
     @Published var messages: [MailMessage] = []
@@ -120,18 +137,30 @@ final class AppStore: ObservableObject {
     /// 建立已认证的 IMAP 客户端：有 refresh_token 时先换 access_token 再 XOAUTH2
     private func makeAuthenticatedClient(for account: MailAccount) async throws -> IMAPClient {
         let client = IMAPClient(host: account.host, port: UInt16(account.port))
-        try await client.connect()
+        do {
+            try await client.connect()
+        } catch {
+            throw AuthStageError.imapConnect(host: account.host, port: account.port, error)
+        }
         do {
             if !account.oauthToken.isEmpty {
                 // 有 refresh_token：先换取短期 access_token
                 var accessToken = account.oauthToken
                 if !account.clientId.isEmpty {
-                    accessToken = try await TokenRefresher.accessToken(
-                        clientId: account.clientId,
-                        refreshToken: account.oauthToken
-                    )
+                    do {
+                        accessToken = try await TokenRefresher.accessToken(
+                            clientId: account.clientId,
+                            refreshToken: account.oauthToken
+                        )
+                    } catch {
+                        throw AuthStageError.tokenExchange(account.email, error)
+                    }
                 }
-                try await client.loginOAuth2(user: account.email, token: accessToken)
+                do {
+                    try await client.loginOAuth2(user: account.email, token: accessToken)
+                } catch {
+                    throw AuthStageError.imapLogin(account.email, error)
+                }
             } else {
                 try await client.login(user: account.email, password: account.password)
             }
