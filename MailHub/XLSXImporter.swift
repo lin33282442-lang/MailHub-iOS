@@ -73,7 +73,13 @@ private struct MiniZip {
         output.reserveCapacity(expected)
         // COMPRESSION_RAW_DEFLATE = COMPRESSION_ZLIB(0x200) | raw flag(0x1000)
         let algo = compression_algorithm(rawValue: 0x1200) ?? COMPRESSION_ZLIB
-        var stream = compression_stream()
+        let dummyDst = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        let dummySrc = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        defer { dummyDst.deallocate(); dummySrc.deallocate() }
+        var stream = compression_stream(
+            dst_ptr: dummyDst, dst_size: 0,
+            src_ptr: UnsafePointer(dummySrc), src_size: 0, state: nil
+        )
         guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, algo) == COMPRESSION_STATUS_OK else {
             throw XLSXError.decompressionFailed
         }
