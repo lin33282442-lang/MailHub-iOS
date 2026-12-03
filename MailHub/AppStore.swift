@@ -6,6 +6,7 @@ private enum AuthStageError: LocalizedError {
     case imapConnect(host: String, port: Int, Error)
     case tokenExchange(String, Error)
     case imapLogin(String, Error)
+    case bothChannelsFailed(imap: Error, https: Error)
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +16,8 @@ private enum AuthStageError: LocalizedError {
             return "邮箱 \(email) 换取 access_token 失败：\(error.localizedDescription)"
         case .imapLogin(let email, let error):
             return "邮箱 \(email) 的 IMAP OAuth2 登录失败：\(error.localizedDescription)"
+        case .bothChannelsFailed(let imap, let https):
+            return "IMAP 993 与 HTTPS 443 均失败。IMAP: \(imap.localizedDescription)；HTTPS: \(https.localizedDescription)"
         }
     }
 }
@@ -140,10 +143,13 @@ final class AppStore: ObservableObject {
         var accessToken = account.oauthToken
         if !account.oauthToken.isEmpty && !account.clientId.isEmpty {
             do {
-                accessToken = try await TokenRefresher.accessToken(
+                let result = try await TokenRefresher.exchange(
                     clientId: account.clientId,
-                    refreshToken: account.oauthToken
+                    refreshToken: account.oauthToken,
+                    scopes: TokenRefresher.imapScopes
                 )
+                accessToken = result.accessToken
+                await saveRotatedToken(result.refreshToken, for: account.email)
             } catch {
                 throw AuthStageError.tokenExchange(account.email, error)
             }
@@ -197,6 +203,71 @@ final class AppStore: ObservableObject {
         return [primary, backup]
     }
 
+    /// 微软 v2.0 刷新会轮换 refresh_token，必须把新值写回 Keychain，否则下次全部失效。
+    @MainActor
+    private func saveRotatedToken(_ token: String, for email: String) {
+        guard let index = accounts.firstIndex(where: { $0.email.lowercased() == email.lowercased() }),
+              accounts[index].oauthToken != token else { return }
+        accounts[index].oauthToken = token
+        saveAccounts()
+        appendLog("↻ \(email) refresh_token 已轮换并保存")
+    }
+
+    /// 用 Web scope 换取能调 Graph / Outlook REST 的 access_token（走 443）
+    private func webAccessToken(for account: MailAccount) async throws -> String {
+        if account.clientId.isEmpty {
+            if !account.oauthToken.isEmpty { return account.oauthToken }
+            throw TokenRefreshError.noAccessToken("缺少 client_id，无法换取 Web 令牌")
+        }
+        let result = try await TokenRefresher.exchange(
+            clientId: account.clientId,
+            refreshToken: account.oauthToken,
+            scopes: TokenRefresher.webScopes
+        )
+        await saveRotatedToken(result.refreshToken, for: account.email)
+        return result.accessToken
+    }
+
+    /// 取最近邮件：优先 IMAP 993（收件箱+垃圾箱），失败自动切换到 HTTPS 443。
+    /// 这是解决「手机网络封 993、NWError 0 / 连接已断开」的关键兜底。
+    private func fetchMails(for account: MailAccount, limit: Int = 15) async throws -> [FetchedMail] {
+        var imapError: Error = IMAPError.disconnected
+        do {
+            let client = try await makeAuthenticatedClient(for: account)
+            do {
+                let mails = try await client.fetchBodies(limit: limit)
+                try? await client.logout()
+                if !mails.isEmpty { return dedupe(mails) }
+                imapError = GraphMailError.empty
+            } catch {
+                try? await client.logout()
+                imapError = error
+            }
+        } catch {
+            imapError = error
+        }
+
+        appendLog("↻ \(account.email) IMAP 不可用（\(imapError.localizedDescription)），改用 HTTPS 443 通道")
+        do {
+            let token = try await webAccessToken(for: account)
+            let mails = try await GraphMailClient.fetchMails(accessToken: token, limit: limit)
+            appendLog("✓ \(account.email) HTTPS 通道取到 \(mails.count) 封邮件")
+            return dedupe(mails)
+        } catch {
+            throw AuthStageError.bothChannelsFailed(imap: imapError, https: error)
+        }
+    }
+
+    private func dedupe(_ mails: [FetchedMail]) -> [FetchedMail] {
+        var seen = Set<String>()
+        return mails.filter { mail in
+            let key = mail.subject + "|" + mail.dateString + "|" + String(mail.body.prefix(60))
+            if seen.contains(key) { return false }
+            seen.insert(key)
+            return true
+        }
+    }
+
     // MARK: - 批量检测
 
     /// 受控并发检测：最多 8 个同时连接，避免 3500 账号时打爆网络/内存
@@ -248,12 +319,8 @@ final class AppStore: ObservableObject {
         defer { Task { await MainActor.run { parsingCodes.remove(account.id) } } }
 
         do {
-            let client = try await makeAuthenticatedClient(for: account)
-            try await client.select()
-            // 先拿最近 15 封的正文，按时间倒序找验证码
-            let mails = try await client.fetchBodies(limit: 15)
-            try? await client.logout()
-
+            // 优先 IMAP，993 不通时自动切 HTTPS 443（Graph / Outlook REST）
+            let mails = try await fetchMails(for: account, limit: 15)
             let candidates = CodeExtractor.extract(from: mails)
             if let first = candidates.first {
                 await MainActor.run { codeResults[account.id] = first }

@@ -139,19 +139,32 @@ final class IMAPClient {
         return parseFetch(fetch)
     }
 
-    /// 拉取最近若干封邮件的完整正文（UID + 日期 + 全文）
+    /// 拉取最近若干封邮件的完整正文（UID + 日期 + 全文）。
+    /// 同时扫描收件箱和垃圾箱（验证码邮件常被丢进垃圾箱，参考工具亦如此）。
     func fetchBodies(limit: Int = 15) async throws -> [FetchedMail] {
-        let search = try await run("UID SEARCH ALL")
-        let uids = parseSearch(search).suffix(limit).reversed()
-        guard !uids.isEmpty else { return [] }
-
+        let folders = ["INBOX", "Junk", "Junk Email", "垃圾邮件"]
         var results: [FetchedMail] = []
-        for uid in uids {
-            let response = try await run("UID FETCH \(uid) (UID RFC822.SIZE BODY.PEEK[])")
-            if let mail = parseMail(response, uid: uid) {
-                results.append(mail)
+        var scannedAny = false
+
+        for folder in folders {
+            // 文件夹不存在时 SELECT 会失败，跳过即可
+            do {
+                _ = try await run("SELECT \"\(escape(folder))\"")
+            } catch {
+                continue
+            }
+            scannedAny = true
+            let search = try await run("UID SEARCH ALL")
+            let uids = parseSearch(search).suffix(limit).reversed()
+            for uid in uids {
+                let response = try await run("UID FETCH \(uid) (UID RFC822.SIZE BODY.PEEK[])")
+                if let mail = parseMail(response, uid: uid) {
+                    results.append(mail)
+                }
             }
         }
+
+        if !scannedAny { throw IMAPError.commandFailed("无任何可访问的邮件文件夹") }
         return results
     }
 
@@ -300,8 +313,10 @@ final class IMAPClient {
 
     /// 从 UID FETCH 响应中提取邮件原文并解码出正文文本
     private func parseMail(_ text: String, uid: UInt32) -> FetchedMail? {
-        // 找到 "BODY[] {n}" 之后的 literal（readLine 已把 literal 并入该行，用 \n 分隔）
-        guard let bodyMarker = text.range(of: "BODY[]") else { return nil }
+        // 找到 "BODY[] {n}" 或 "BODY.PEEK[] {n}" 之后的 literal
+        // （readLine 已把 literal 并入该行，用 \n 分隔）
+        let marker = text.range(of: "BODY.PEEK[]") ?? text.range(of: "BODY[]")
+        guard let bodyMarker = marker else { return nil }
         var body = String(text[bodyMarker.upperBound...])
         // 跳过 "{123}" 长度标记和紧跟的换行
         if let brace = body.firstIndex(of: "{"), let close = body.firstIndex(of: "}") {
@@ -318,7 +333,10 @@ final class IMAPClient {
 
     /// 解码邮件正文：处理 Content-Transfer-Encoding（base64 / quoted-printable）与 HTML 标签
     private func decodeMailBody(_ raw: String) -> String {
+        // 邮件原文用 CRLF，先统一成 LF，否则 "\n\n" 空行判断永远不命中
         var body = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
         // 分离头部与正文（第一个空行）
         if let sep = body.range(of: "\n\n") {
             let head = String(body[..<sep.lowerBound])
