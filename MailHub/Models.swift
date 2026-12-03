@@ -17,8 +17,10 @@ struct MailAccount: Codable, Identifiable, Hashable {
     var id: UUID = UUID()
     var email: String = ""
     var password: String = ""
-    /// OAuth2 访问令牌（Hotmail/Outlook/Gmail 必须用它认证，存 Keychain）
+    /// refresh_token（长期令牌，存 Keychain；用它在认证前换取 access_token）
     var oauthToken: String = ""
+    /// OAuth2 client_id（四段格式的第三段 UUID；与 refresh_token 配套使用）
+    var clientId: String = ""
     var protocolType: MailProtocol = .imap
     var host: String = ""
     var port: Int = 993
