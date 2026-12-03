@@ -22,9 +22,12 @@ final class AppStore: ObservableObject {
               let decoded = try? JSONDecoder().decode([MailAccount].self, from: data) else { return }
         accounts = decoded
         for account in accounts {
-            if let password = readPassword(for: account.email) {
-                if let index = accounts.firstIndex(where: { $0.id == account.id }) {
+            if let index = accounts.firstIndex(where: { $0.id == account.id }) {
+                if let password = readSecret(for: account.email) {
                     accounts[index].password = password
+                }
+                if let token = readSecret(for: account.email + "#oauth") {
+                    accounts[index].oauthToken = token
                 }
             }
         }
@@ -35,9 +38,13 @@ final class AppStore: ObservableObject {
         for index in toStore.indices {
             let email = toStore[index].email
             if !toStore[index].password.isEmpty {
-                savePassword(toStore[index].password, for: email)
+                saveSecret(toStore[index].password, for: email)
+            }
+            if !toStore[index].oauthToken.isEmpty {
+                saveSecret(toStore[index].oauthToken, for: email + "#oauth")
             }
             toStore[index].password = ""
+            toStore[index].oauthToken = ""
         }
         guard let data = try? JSONEncoder().encode(toStore) else { return }
         UserDefaults.standard.set(data, forKey: accountsKey)
@@ -71,7 +78,8 @@ final class AppStore: ObservableObject {
     }
 
     func deleteAccount(_ account: MailAccount) {
-        deletePassword(for: account.email)
+        deleteSecret(for: account.email)
+        deleteSecret(for: account.email + "#oauth")
         accounts.removeAll { $0.id == account.id }
         saveAccounts()
     }
@@ -93,10 +101,14 @@ final class AppStore: ObservableObject {
         do {
             let client = IMAPClient(host: account.host, port: UInt16(account.port))
             try await client.connect()
-            try await client.login(user: account.email, password: account.password)
+            if !account.oauthToken.isEmpty {
+                try await client.loginOAuth2(user: account.email, token: account.oauthToken)
+            } else {
+                try await client.login(user: account.email, password: account.password)
+            }
             try? await client.logout()
             await updateStatus(for: account.id, status: .online)
-            appendLog("✓ \(account.email) 连接成功")
+            appendLog("✓ \(account.email) 连接成功\(account.oauthToken.isEmpty ? "" : " (OAuth2)")")
         } catch {
             await updateStatus(for: account.id, status: .failed)
             appendLog("✗ \(account.email) \(error.localizedDescription)")
@@ -121,7 +133,11 @@ final class AppStore: ObservableObject {
             do {
                 let client = IMAPClient(host: account.host, port: UInt16(account.port))
                 try await client.connect()
-                try await client.login(user: account.email, password: account.password)
+                if !account.oauthToken.isEmpty {
+                    try await client.loginOAuth2(user: account.email, token: account.oauthToken)
+                } else {
+                    try await client.login(user: account.email, password: account.password)
+                }
                 try await client.select()
                 let headers = try await client.fetchHeaders(limit: 50)
                 try? await client.logout()
@@ -182,14 +198,14 @@ final class AppStore: ObservableObject {
         }
     }
 
-    // MARK: - Keychain
+    // MARK: - Keychain（密码与 OAuth 令牌均加密存储）
 
-    private func savePassword(_ password: String, for account: String) {
-        guard let data = password.data(using: .utf8) else { return }
+    private func saveSecret(_ value: String, for key: String) {
+        guard let data = value.data(using: .utf8) else { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account
+            kSecAttrAccount as String: key
         ]
         SecItemDelete(query as CFDictionary)
         let attributes: [String: Any] = query.merging([
@@ -199,11 +215,11 @@ final class AppStore: ObservableObject {
         SecItemAdd(attributes as CFDictionary, nil)
     }
 
-    private func readPassword(for account: String) -> String? {
+    private func readSecret(for key: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: key,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -213,11 +229,11 @@ final class AppStore: ObservableObject {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private func deletePassword(for account: String) {
+    private func deleteSecret(for key: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account
+            kSecAttrAccount as String: key
         ]
         SecItemDelete(query as CFDictionary)
     }
