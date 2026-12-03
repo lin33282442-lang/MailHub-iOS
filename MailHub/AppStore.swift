@@ -233,7 +233,7 @@ final class AppStore: ObservableObject {
     /// 取最近邮件：优先 IMAP 993（收件箱+垃圾箱），失败自动切换到 HTTPS 443。
     /// 这是解决「手机网络封 993、NWError 0 / 连接已断开」的关键兜底。
     private func fetchMails(for account: MailAccount, limit: Int = 15) async throws -> [FetchedMail] {
-        let skipIMAP = await MainActor.run { httpsOnly }
+        let skipIMAP = await isHTTPSOnly()
 
         if !skipIMAP {
             var imapError: Error = IMAPError.disconnected
@@ -274,13 +274,16 @@ final class AppStore: ObservableObject {
             appendLog("✓ \(account.email) HTTPS 通道取到 \(mails.count) 封邮件")
             return dedupe(mails)
         } catch {
-            if await MainActor.run({ httpsOnly }) {
+            if await isHTTPSOnly() {
                 // 已经确认 IMAP 不通，HTTPS 是唯一通道，直接给出 HTTPS 的错误
                 throw error
             }
             throw AuthStageError.bothChannelsFailed(imap: imapError, https: error)
         }
     }
+
+    @MainActor
+    private func isHTTPSOnly() -> Bool { httpsOnly }
 
     private func dedupe(_ mails: [FetchedMail]) -> [FetchedMail] {
         var seen = Set<String>()
