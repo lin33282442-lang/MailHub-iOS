@@ -21,6 +21,19 @@ struct AccountsView: View {
     @EnvironmentObject var store: AppStore
     @State private var showingAdd = false
 
+    private var accountsToolbar: ToolbarItemGroup<TopBarTrailingPlacement, some View> {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                Task { await store.checkAllAccounts() }
+            } label: {
+                Label("检测", systemImage: "bolt")
+            }
+            Button { showingAdd = true } label: {
+                Label("添加", systemImage: "plus")
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -32,20 +45,7 @@ struct AccountsView: View {
                 }
             }
             .navigationTitle("账号管理")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        Task { await store.checkAllAccounts() }
-                    } label: {
-                        Label("检测", systemImage: "bolt")
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingAdd = true } label: {
-                        Label("添加", systemImage: "plus")
-                    }
-                }
-            }
+            .toolbar { accountsToolbar }
             .sheet(isPresented: $showingAdd) {
                 AddAccountView().environmentObject(store)
             }
@@ -178,8 +178,8 @@ struct MailsView: View {
         case attachment = "有附件"
     }
 
-    private var mailToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+    private var mailToolbar: ToolbarItemGroup<TopBarTrailingPlacement, some View> {
+        ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
                 Task { await store.syncMessages() }
             } label: {
@@ -217,7 +217,7 @@ struct MailsView: View {
             }
             .navigationTitle("邮件")
             .searchable(text: $searchText, prompt: "关键词 / 发件人 / 账号")
-            .toolbar(content: mailToolbar)
+            .toolbar { mailToolbar }
             .overlay {
                 if store.messages.isEmpty && !store.isSyncing {
                     ContentUnavailableView(
