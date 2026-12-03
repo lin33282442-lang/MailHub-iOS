@@ -16,6 +16,7 @@ private final class Flag {
 enum IMAPError: LocalizedError {
     case notConnected
     case timeout
+    case connection(Error)
     case authFailed(String)
     case commandFailed(String)
     case disconnected
@@ -23,7 +24,8 @@ enum IMAPError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notConnected: return "未连接服务器"
-        case .timeout: return "连接超时"
+        case .timeout: return "连接或读取超时（20 秒无响应）"
+        case .connection(let error): return "网络连接失败：\(describe(error))"
         case .authFailed(let detail): return "认证失败: \(clean(detail))"
         case .commandFailed(let detail): return "命令失败: \(clean(detail))"
         case .disconnected: return "连接已断开"
@@ -34,6 +36,15 @@ enum IMAPError: LocalizedError {
     private func clean(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return String(trimmed.prefix(180))
+    }
+
+    /// Network.framework 的错误 localizedDescription 常常只有 "The operation couldn't be completed"，
+    /// 这里补上 domain/code，便于判断是 DNS、TLS 还是端口被拒。
+    private func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        let base = error.localizedDescription
+        let detail = "\(ns.domain) code=\(ns.code)"
+        return "\(base) [\(detail)] \(String(describing: error))"
     }
 }
 
@@ -50,7 +61,7 @@ final class IMAPClient {
     private let port: UInt16
     private let timeout: TimeInterval
 
-    init(host: String, port: UInt16, timeout: TimeInterval = 45) {
+    init(host: String, port: UInt16, timeout: TimeInterval = 20) {
         self.host = host
         self.port = port
         self.timeout = timeout
@@ -83,7 +94,7 @@ final class IMAPClient {
                 case .failed(let error), .waiting(let error):
                     guard finished.setIfFirst() else { return }
                     timer.cancel()
-                    continuation.resume(throwing: error)
+                    continuation.resume(throwing: IMAPError.connection(error))
                 default:
                     break
                 }
@@ -210,9 +221,21 @@ final class IMAPClient {
     private func receiveMore() async throws {
         guard let connection else { throw IMAPError.notConnected }
         let data: Data? = try await withCheckedThrowingContinuation { continuation in
+            let finished = Flag()
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + timeout)
+            timer.setEventHandler {
+                guard finished.setIfFirst() else { return }
+                timer.cancel()
+                continuation.resume(throwing: IMAPError.timeout)
+            }
+            timer.resume()
+
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { content, _, _, error in
+                guard finished.setIfFirst() else { return }
+                timer.cancel()
                 if let error {
-                    continuation.resume(throwing: error)
+                    continuation.resume(throwing: IMAPError.connection(error))
                 } else {
                     continuation.resume(returning: content)
                 }

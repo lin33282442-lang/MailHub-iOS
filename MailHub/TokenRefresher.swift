@@ -109,6 +109,7 @@ enum TokenRefresher {
         guard let url = URL(string: endpoint) else { throw TokenRefreshError.invalidEndpoint }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.timeoutInterval = 20
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
         var fields = [
