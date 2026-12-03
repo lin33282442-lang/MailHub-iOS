@@ -7,19 +7,21 @@ struct ImportResult: Identifiable {
     var totalLines: Int = 0
     var skipped: Int = 0
     var duplicates: Int = 0
+    var withToken: Int = 0
 }
 
 /// 从 TXT 文本自动识别邮箱账号
 ///
-/// 支持的常见格式（每行一条）：
-///   email@qq.com:password
-///   email@qq.com----password
-///   email@qq.com----password----imap.qq.com
-///   email@qq.com,password
-///   email@qq.com;password
-///   email@qq.com|password
-///   email@qq.com password
-/// 同时自动跳过空行、# / // 注释行、CSV 表头，自动推断 IMAP 主机并按邮箱去重。
+/// 主格式（4 段，---- 分隔）：
+///   email----password----uuid----oauthToken
+/// 例：
+///   McnabbSolymani596@hotmail.com----lqnxuvz4125----9e5f94bc-....----M.C508_BAY.0.U.MsaArtifacts...
+///
+/// 兼容格式（每行一条）：
+///   email:password / email,password / email;password / email|password / email password
+///   email----password----imap.xxx.com   （第三段为自定义主机）
+///
+/// 自动跳过空行、注释行、表头；自动推断 IMAP 主机；按邮箱去重。
 enum AccountImporter {
 
     static func parse(_ text: String) -> ImportResult {
@@ -34,13 +36,11 @@ enum AccountImporter {
             if line.isEmpty { continue }
             result.totalLines += 1
 
-            // 注释与表头行
             if line.hasPrefix("#") || line.hasPrefix("//") {
                 result.skipped += 1
                 continue
             }
-            if line.lowercased().contains("password") &&
-                !line.lowercased().contains("@") {
+            if line.lowercased().contains("password") && !line.lowercased().contains("@") {
                 result.skipped += 1
                 continue
             }
@@ -54,59 +54,86 @@ enum AccountImporter {
             }
 
             let email = String(line[emailRange]).lowercased()
-            var tail = String(line[emailRange.upperBound...])
+            let tail = String(line[emailRange.upperBound...])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
 
-            // 去掉邮箱与密码之间的分隔符
-            let leading = CharacterSet(charactersIn: ":,;| \t\u{2013}\u{2014}\u{FF0C}\u{FF1A}\u{FF1B}")
-            tail = tail.trimmingCharacters(in: leading)
-            while tail.hasPrefix("-") || tail.hasPrefix("\u{2014}") {
-                tail.removeFirst()
-            }
-            tail = tail.trimmingCharacters(in: .whitespaces)
+            var password: String
+            var token = ""
+            var customHost: String? = nil
 
-            // 按长分隔符切出密码第一段
-            var password = tail
-            for sep in ["----", "\u{2014}\u{2014}", "---", "||", ";;", "|", ";", "\t"] {
-                if let idx = tail.range(of: sep) {
-                    password = String(tail[..<idx.lowerBound])
-                    break
+            if tail.contains("----") {
+                // 主格式：按 ---- 拆成多段
+                let parts = tail.split(separator: "----", omittingEmptySubsequences: true)
+                    .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+
+                password = parts.first ?? ""
+                // 第三段可能是 UUID 或自定义主机
+                if parts.count >= 2 {
+                    let third = parts[1]
+                    if isHostLike(third) {
+                        customHost = third
+                    }
                 }
+                // 第四段及以后：最长的那段视为 OAuth 令牌（通常远超 40 字符）
+                let candidates = parts.dropFirst(2)
+                if let longest = candidates.max(by: { $0.count < $1.count }), longest.count >= 40 {
+                    token = longest
+                }
+                // 若第三段不是主机也不是 UUID 而是令牌
+                if token.isEmpty, parts.count >= 2 {
+                    let third = parts[1]
+                    if third.count >= 40 { token = third }
+                }
+            } else {
+                // 兼容格式：单分隔符
+                var clean = tail.trimmingCharacters(in: .whitespacesAndNewlines)
+                let leading = CharacterSet(charactersIn: ":,;| \t\u{2013}\u{2014}\u{FF0C}\u{FF1A}\u{FF1B}")
+                clean = clean.trimmingCharacters(in: leading)
+                for sep in ["\u{2014}\u{2014}", "---", "||", ";;", "|", ";", "\t"] {
+                    if let idx = clean.range(of: sep) {
+                        clean = String(clean[..<idx.lowerBound])
+                        break
+                    }
+                }
+                password = clean.trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            password = password.trimmingCharacters(in: .whitespacesAndNewlines)
+
             guard !password.isEmpty else {
                 result.skipped += 1
                 continue
             }
-
             if seen.contains(email) {
                 result.duplicates += 1
                 continue
             }
             seen.insert(email)
 
-            // 第三段若形如域名，则作为自定义 IMAP 主机
-            var hostOverride: String? = nil
-            if let idx = tail.range(of: "----") {
-                let candidate = String(tail[idx.upperBound...])
-                    .trimmingCharacters(in: .whitespaces)
-                if candidate.contains(".") && !candidate.contains(" ") {
-                    hostOverride = candidate
-                }
-            }
-
-            let resolved = hostOverride.map { ($0, 993) } ?? inferHost(for: email)
-            let account = MailAccount(
+            let resolved = customHost.map { ($0, 993) } ?? inferHost(for: email)
+            var account = MailAccount(
                 email: email,
                 password: password,
                 protocolType: .imap,
                 host: resolved.0,
                 port: resolved.1,
-                remark: "TXT 导入"
+                remark: token.isEmpty ? "TXT 导入" : "TXT 导入 · OAuth2"
             )
+            if !token.isEmpty {
+                account.oauthToken = token
+                result.withToken += 1
+            }
             result.accounts.append(account)
         }
         return result
+    }
+
+    private static func isHostLike(_ value: String) -> Bool {
+        guard value.contains("."), !value.contains(" "), value.count < 80 else { return false }
+        let lowered = value.lowercased()
+        return lowered.hasPrefix("imap.") || lowered.hasPrefix("pop.") ||
+               lowered.contains("office365") || lowered.contains("outlook") ||
+               lowered.contains("gmail") || lowered.contains("qq.com") ||
+               lowered.contains("163.com") || lowered.contains("yahoo")
     }
 
     /// 根据邮箱域名推断常见服务商的 IMAP 服务器
@@ -120,10 +147,11 @@ enum AccountImporter {
             "163.com": "imap.163.com",
             "126.com": "imap.126.com",
             "yeah.net": "imap.yeah.net",
-            "outlook.com": "outlook.office365.com",
             "hotmail.com": "outlook.office365.com",
+            "outlook.com": "outlook.office365.com",
             "live.com": "outlook.office365.com",
             "live.cn": "outlook.office365.com",
+            "outlook.cn": "outlook.office365.com",
             "yahoo.com": "imap.mail.yahoo.com",
             "yahoo.cn": "imap.mail.yahoo.com",
             "sina.com": "imap.sina.com.cn",
@@ -136,13 +164,9 @@ enum AccountImporter {
             "21cn.com": "imap.21cn.com",
             "icloud.com": "imap.mail.me.com",
             "me.com": "imap.mail.me.com",
-            "mac.com": "imap.mail.me.com",
-            "outlook.cn": "outlook.office365.com"
+            "mac.com": "imap.mail.me.com"
         ]
-        if let host = map[domain] {
-            // ProtonMail 需本地桥接，其余统一 993
-            return (host, 993)
-        }
+        if let host = map[domain] { return (host, 993) }
         return ("imap.\(domain)", 993)
     }
 }
