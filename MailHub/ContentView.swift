@@ -178,6 +178,17 @@ struct MailsView: View {
         case attachment = "有附件"
     }
 
+    private var mailToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                Task { await store.syncMessages() }
+            } label: {
+                Label("同步", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(store.isSyncing)
+        }
+    }
+
     private var filtered: [MailMessage] {
         var result = store.messages
         if !searchText.isEmpty {
@@ -206,16 +217,7 @@ struct MailsView: View {
             }
             .navigationTitle("邮件")
             .searchable(text: $searchText, prompt: "关键词 / 发件人 / 账号")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task { await store.syncMessages() }
-                    } label: {
-                        Label("同步", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    .disabled(store.isSyncing)
-                }
-            }
+            .toolbar(content: mailToolbar)
             .overlay {
                 if store.messages.isEmpty && !store.isSyncing {
                     ContentUnavailableView(
