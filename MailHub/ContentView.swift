@@ -74,18 +74,16 @@ struct AccountsView: View {
             .sheet(item: $store.pendingImport) { result in
                 ImportPreviewView(result: result).environmentObject(store)
             }
-            .fileImporter(
-                isPresented: $showingImporter,
-                allowedContentTypes: [.plainText, .commaSeparatedText, .data],
-                allowsMultipleSelection: false
-            ) { outcome in
-                switch outcome {
-                case .failure(let error):
-                    store.log("文件选择失败: \(error.localizedDescription)")
-                case .success(let urls):
-                    guard let url = urls.first else { return }
-                    store.importFile(from: url)
-                }
+            .sheet(isPresented: $showingImporter) {
+                DocumentPicker(
+                    onPick: { url in
+                        // 延迟弹出预览页，等选择器完全关闭，避免 iOS 16 上两个 presentation 冲突导致"无反应"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                            store.importFile(from: url)
+                        }
+                    },
+                    onDone: { showingImporter = false }
+                )
             }
             .overlay {
                 if store.accounts.isEmpty {
