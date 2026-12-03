@@ -134,41 +134,67 @@ final class AppStore: ObservableObject {
         saveAccounts()
     }
 
-    /// 建立已认证的 IMAP 客户端：有 refresh_token 时先换 access_token 再 XOAUTH2
+    /// 建立已认证的 IMAP 客户端：有 refresh_token 时先换 access_token 再 XOAUTH2。
+    /// Hotmail 官方有两个可用 IMAP 主机，主连接失败时自动回退到备用主机。
     private func makeAuthenticatedClient(for account: MailAccount) async throws -> IMAPClient {
-        let client = IMAPClient(host: account.host, port: UInt16(account.port))
-        do {
-            try await client.connect()
-        } catch {
-            throw AuthStageError.imapConnect(host: account.host, port: account.port, error)
+        var accessToken = account.oauthToken
+        if !account.oauthToken.isEmpty && !account.clientId.isEmpty {
+            do {
+                accessToken = try await TokenRefresher.accessToken(
+                    clientId: account.clientId,
+                    refreshToken: account.oauthToken
+                )
+            } catch {
+                throw AuthStageError.tokenExchange(account.email, error)
+            }
         }
-        do {
-            if !account.oauthToken.isEmpty {
-                // 有 refresh_token：先换取短期 access_token
-                var accessToken = account.oauthToken
-                if !account.clientId.isEmpty {
-                    do {
-                        accessToken = try await TokenRefresher.accessToken(
-                            clientId: account.clientId,
-                            refreshToken: account.oauthToken
-                        )
-                    } catch {
-                        throw AuthStageError.tokenExchange(account.email, error)
-                    }
+
+        let hosts = imapHosts(for: account)
+        var lastError: Error = IMAPError.disconnected
+
+        for (index, host) in hosts.enumerated() {
+            let client = IMAPClient(host: host, port: UInt16(account.port))
+            do {
+                do {
+                    try await client.connect()
+                } catch {
+                    throw AuthStageError.imapConnect(host: host, port: account.port, error)
                 }
                 do {
-                    try await client.loginOAuth2(user: account.email, token: accessToken)
+                    if !account.oauthToken.isEmpty {
+                        try await client.loginOAuth2(user: account.email, token: accessToken)
+                    } else {
+                        try await client.login(user: account.email, password: account.password)
+                    }
                 } catch {
                     throw AuthStageError.imapLogin(account.email, error)
                 }
-            } else {
-                try await client.login(user: account.email, password: account.password)
+                return client
+            } catch {
+                try? await client.logout()
+                lastError = error
+                if index + 1 < hosts.count {
+                    appendLog("↻ \(account.email) 主机 \(host) 失败，尝试 \(hosts[index + 1])")
+                }
             }
-        } catch {
-            try? await client.logout()
-            throw error
         }
-        return client
+        throw lastError
+    }
+
+    /// Hotmail / Outlook.com 官方 IMAP 主机有两个；按主、备顺序返回，其他服务商不回退。
+    private func imapHosts(for account: MailAccount) -> [String] {
+        let primary = account.host
+        let lowered = primary.lowercased()
+        let backup: String?
+        if lowered == "outlook.office365.com" {
+            backup = "imap-mail.outlook.com"
+        } else if lowered == "imap-mail.outlook.com" {
+            backup = "outlook.office365.com"
+        } else {
+            backup = nil
+        }
+        guard let backup, backup.lowercased() != lowered else { return [primary] }
+        return [primary, backup]
     }
 
     // MARK: - 批量检测
