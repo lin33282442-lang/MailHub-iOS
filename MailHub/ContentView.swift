@@ -2,17 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @EnvironmentObject var store: AppStore
-
     var body: some View {
-        TabView {
-            AccountsView()
-                .tabItem { Label("账号", systemImage: "envelope.stack") }
-            MailsView()
-                .tabItem { Label("邮件", systemImage: "tray.full") }
-            SettingsView()
-                .tabItem { Label("设置", systemImage: "gearshape") }
-        }
+        // 单页「注册资料」：姓名 / 店铺名 / 邮箱 / 邮编 / 电话 / 双验证码，全部点击即复制
+        RegistrationView()
     }
 }
 

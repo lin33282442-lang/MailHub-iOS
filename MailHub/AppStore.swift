@@ -2,6 +2,20 @@ import Foundation
 import SwiftUI
 import Security
 
+private enum ProfileError: LocalizedError {
+    case accountNotFound(String)
+    case noCode
+    case noSMSLink
+
+    var errorDescription: String? {
+        switch self {
+        case .accountNotFound(let email): return "账号池里找不到 \(email)，请重新导入邮箱账号"
+        case .noCode: return "最近邮件里未找到验证码"
+        case .noSMSLink: return "该店铺没有接码链接"
+        }
+    }
+}
+
 private enum AuthStageError: LocalizedError {
     case imapConnect(host: String, port: Int, Error)
     case tokenExchange(String, Error)
@@ -35,11 +49,22 @@ final class AppStore: ObservableObject {
     /// 一旦检测到 IMAP 993 不可用，后续账号直接走 HTTPS 443，避免每个都等超时
     @Published var httpsOnly = false
 
+    // MARK: 注册资料单页
+    @Published var profiles: [RegistrationProfile] = []
+    @Published var phoneLinks: [PhoneLink] = []
+    @Published var zipCodes: [String] = []
+    @Published var busyMailCodes: Set<UUID> = []
+    @Published var busyPhoneCodes: Set<UUID> = []
+
     private let accountsKey = "mailhub.accounts.v1"
+    private let profilesKey = "mailhub.profiles.v1"
+    private let phoneLinksKey = "mailhub.phonelinks.v1"
+    private let zipCodesKey = "mailhub.zipcodes.v1"
     private let service = "com.mailhub.credentials"
 
     init() {
         loadAccounts()
+        loadProfileData()
         // 检测旧版导入的账号（有 refresh_token 但缺 client_id），需重新导入才能认证
         let legacy = accounts.filter { !$0.oauthToken.isEmpty && $0.clientId.isEmpty }
         if !legacy.isEmpty {
@@ -436,6 +461,227 @@ final class AppStore: ObservableObject {
             lines.append(fields.map { "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"" }.joined(separator: ","))
         }
         return lines.joined(separator: "\n")
+    }
+
+    // MARK: - 注册资料（单页）
+
+    private func loadProfileData() {
+        if let d = UserDefaults.standard.data(forKey: profilesKey),
+           let v = try? JSONDecoder().decode([RegistrationProfile].self, from: d) { profiles = v }
+        if let d = UserDefaults.standard.data(forKey: phoneLinksKey),
+           let v = try? JSONDecoder().decode([PhoneLink].self, from: d) { phoneLinks = v }
+        if let d = UserDefaults.standard.data(forKey: zipCodesKey),
+           let v = try? JSONDecoder().decode([String].self, from: d) { zipCodes = v }
+    }
+
+    private func saveProfiles() {
+        guard let d = try? JSONEncoder().encode(profiles) else { return }
+        UserDefaults.standard.set(d, forKey: profilesKey)
+    }
+
+    private func saveAuxData() {
+        if let d = try? JSONEncoder().encode(phoneLinks) {
+            UserDefaults.standard.set(d, forKey: phoneLinksKey)
+        }
+        if let d = try? JSONEncoder().encode(zipCodes) {
+            UserDefaults.standard.set(d, forKey: zipCodesKey)
+        }
+    }
+
+    /// 邮箱密码仍从账号池（Keychain）读取，不在资料里另存一份
+    func password(for email: String) -> String {
+        accounts.first { $0.email.lowercased() == email.lowercased() }?.password ?? ""
+    }
+
+    /// 一次选多个文件，按内容自动识别：邮箱账号 / 接码链接 / 邮编库
+    func importAuxFiles(_ urls: [URL]) {
+        for url in urls {
+            let secured = url.startAccessingSecurityScopedResource()
+            defer { if secured { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else {
+                appendLog("✗ 读取失败: \(url.lastPathComponent)")
+                continue
+            }
+            let ext = url.pathExtension.lowercased()
+            if ext == "xlsx" || ext == "xls" {
+                let result = XLSXImporter.parse(data)
+                let added = addAccounts(result.accounts)
+                appendLog("✓ 邮箱账号 \(url.lastPathComponent)：识别 \(result.accounts.count)，新增 \(added)")
+                continue
+            }
+            guard let text = decodeText(data) else {
+                appendLog("✗ 文本解码失败: \(url.lastPathComponent)")
+                continue
+            }
+            switch ProfileGenerator.detect(text, filename: url.lastPathComponent) {
+            case .mailAccounts:
+                let result = AccountImporter.parse(text)
+                let added = addAccounts(result.accounts)
+                appendLog("✓ 邮箱账号 \(url.lastPathComponent)：识别 \(result.accounts.count)，新增 \(added)")
+            case .phoneLinks:
+                let links = ProfileGenerator.parsePhoneLinks(text)
+                phoneLinks = links
+                saveAuxData()
+                appendLog("✓ 接码链接 \(url.lastPathComponent)：\(links.count) 条")
+            case .zipCodes:
+                let zips = ProfileGenerator.parseZipCodes(text)
+                zipCodes = zips
+                saveAuxData()
+                appendLog("✓ 邮编库 \(url.lastPathComponent)：\(zips.count) 个")
+            }
+        }
+        buildProfiles()
+    }
+
+    /// 配对生成资料：邮箱按序 ↔ 接码按序；邮编从库里随机不重复分配。
+    /// 重新生成时保留已提取的验证码和已生成的店铺名。
+    func buildProfiles() {
+        let previous = Dictionary(profiles.map { ($0.email.lowercased(), $0) },
+                                  uniquingKeysWith: { first, _ in first })
+        let shuffledZips = zipCodes.shuffled()
+        var zipCursor = 0
+        var built: [RegistrationProfile] = []
+
+        for (i, account) in accounts.enumerated() {
+            let link: PhoneLink? = i < phoneLinks.count ? phoneLinks[i] : nil
+            var zip = ""
+            if !shuffledZips.isEmpty {
+                zip = shuffledZips[zipCursor % shuffledZips.count]
+                zipCursor += 1
+            }
+            let old = previous[account.email.lowercased()]
+            let keptStore = old?.storeName ?? ""
+            built.append(RegistrationProfile(
+                index: i + 1,
+                name: ProfileGenerator.nameFromEmail(account.email),
+                storeName: keptStore.isEmpty
+                    ? ProfileGenerator.makeStoreName(account.email) : keptStore,
+                email: account.email,
+                zip: zip,
+                phone: link?.phone ?? "",
+                smsURL: link?.url ?? "",
+                mailCode: old?.mailCode ?? "",
+                phoneCode: old?.phoneCode ?? ""
+            ))
+        }
+        profiles = built
+        saveProfiles()
+        appendLog("已生成 \(built.count) 个店铺资料（邮箱 \(accounts.count) / 接码 \(phoneLinks.count) / 邮编 \(zipCodes.count)）")
+    }
+
+    func clearProfiles() {
+        profiles = []
+        phoneLinks = []
+        zipCodes = []
+        saveProfiles()
+        saveAuxData()
+        appendLog("已清空资料（邮箱账号保留）")
+    }
+
+    // MARK: 双验证码提取
+
+    private func mailCode(for email: String) async throws -> String {
+        guard let account = accounts.first(where: {
+            $0.email.lowercased() == email.lowercased()
+        }) else {
+            throw ProfileError.accountNotFound(email)
+        }
+        let mails = try await fetchMails(for: account, limit: 15)
+        guard let first = CodeExtractor.extract(from: mails).first else {
+            throw ProfileError.noCode
+        }
+        return first.code
+    }
+
+    @MainActor
+    private func profileSnapshot(_ id: UUID) -> RegistrationProfile? {
+        profiles.first { $0.id == id }
+    }
+
+    @MainActor
+    private func allProfileIDs() -> [UUID] { profiles.map { $0.id } }
+
+    @MainActor
+    private func markBusy(_ id: UUID, mail: Bool, _ busy: Bool) {
+        if mail {
+            if busy { busyMailCodes.insert(id) } else { busyMailCodes.remove(id) }
+        } else {
+            if busy { busyPhoneCodes.insert(id) } else { busyPhoneCodes.remove(id) }
+        }
+    }
+
+    @MainActor
+    private func updateCode(_ id: UUID, mail: String?, phone: String?) {
+        guard let index = profiles.firstIndex(where: { $0.id == id }) else { return }
+        if let m = mail { profiles[index].mailCode = m }
+        if let p = phone { profiles[index].phoneCode = p }
+        saveProfiles()
+    }
+
+    func fetchMailCode(for id: UUID) async {
+        guard let profile = await profileSnapshot(id) else { return }
+        await markBusy(id, mail: true, true)
+        defer { Task { await self.markBusy(id, mail: true, false) } }
+        do {
+            let code = try await mailCode(for: profile.email)
+            await updateCode(id, mail: code, phone: nil)
+            appendLog("✓ \(profile.email) 邮箱码 \(code)")
+        } catch {
+            await updateCode(id, mail: "失败", phone: nil)
+            appendLog("✗ \(profile.email) 邮箱码失败: \(error.localizedDescription)")
+        }
+    }
+
+    func fetchPhoneCode(for id: UUID) async {
+        guard let profile = await profileSnapshot(id) else { return }
+        guard !profile.smsURL.isEmpty else {
+            await updateCode(id, mail: nil, phone: "无链接")
+            appendLog("✗ \(profile.email) \(ProfileError.noSMSLink.localizedDescription)")
+            return
+        }
+        await markBusy(id, mail: false, true)
+        defer { Task { await self.markBusy(id, mail: false, false) } }
+        do {
+            let result = try await SMSClient.result(for: profile.smsURL)
+            await updateCode(id, mail: nil, phone: result.code)
+            appendLog("✓ \(profile.phone) 手机码 \(result.code)")
+        } catch {
+            await updateCode(id, mail: nil, phone: "失败")
+            appendLog("✗ \(profile.phone) 手机码失败: \(error.localizedDescription)")
+        }
+    }
+
+    /// 批量并发限制 4，避免触发微软令牌端点 / 接码平台限流
+    func fetchAllMailCodes() async {
+        let ids = await allProfileIDs()
+        await withTaskGroup(of: Void.self) { group in
+            var iterator = ids.makeIterator()
+            var active = 0
+            func fill() {
+                while active < 4, let id = iterator.next() {
+                    group.addTask { await self.fetchMailCode(for: id) }
+                    active += 1
+                }
+            }
+            fill()
+            while await group.next() != nil { active -= 1; fill() }
+        }
+    }
+
+    func fetchAllPhoneCodes() async {
+        let ids = await allProfileIDs()
+        await withTaskGroup(of: Void.self) { group in
+            var iterator = ids.makeIterator()
+            var active = 0
+            func fill() {
+                while active < 4, let id = iterator.next() {
+                    group.addTask { await self.fetchPhoneCode(for: id) }
+                    active += 1
+                }
+            }
+            fill()
+            while await group.next() != nil { active -= 1; fill() }
+        }
     }
 
     // MARK: - 日志

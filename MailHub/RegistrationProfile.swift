@@ -1,0 +1,139 @@
+import Foundation
+
+/// 接码文件里的一条：手机号 + 接码链接
+struct PhoneLink: Codable, Hashable, Identifiable {
+    var id: String { phone }
+    let phone: String
+    let url: String
+}
+
+/// 一个店铺的注册资料（对齐 PC 端「注册资料表格生成工具」的 5 行块）
+struct RegistrationProfile: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var index: Int = 0
+    var name: String = ""          // 姓名：从邮箱前缀拆驼峰生成
+    var storeName: String = ""     // 店铺名：邮箱前 8 位 + 2 随机字母 + 2 随机数字
+    var email: String = ""
+    var zip: String = ""
+    var phone: String = ""
+    var smsURL: String = ""
+    var mailCode: String = ""      // 邮箱验证码
+    var phoneCode: String = ""     // 手机验证码
+}
+
+enum AuxFileKind {
+    case mailAccounts
+    case phoneLinks
+    case zipCodes
+}
+
+/// 资料生成规则，逐条复刻自参考工具（PyInstaller 内嵌脚本）
+enum ProfileGenerator {
+
+    // MARK: - 姓名：BuenaSzczurek089@hotmail.com -> Buena Szczurek
+
+    static func nameFromEmail(_ email: String) -> String {
+        var local = email.split(separator: "@", maxSplits: 1).first.map(String.init) ?? email
+        local = regexReplace(#"\d+$"#, in: local, with: "")
+
+        // 按 [._\-+]+ 切段
+        let joined = regexReplace("[._\\-+]+", in: local, with: "\u{1}")
+        var words: [String] = []
+        for seg in joined.split(separator: "\u{1}", omittingEmptySubsequences: true) {
+            var t = regexReplace("([A-Z]+)([A-Z][a-z])", in: String(seg), with: "$1 $2")
+            t = regexReplace("([a-z])([A-Z])", in: t, with: "$1 $2")
+            words.append(contentsOf: t.split(separator: " ").map(String.init).filter { !$0.isEmpty })
+        }
+        let out = words.map { $0.capitalized }.joined(separator: " ")
+        return out.isEmpty ? local : out
+    }
+
+    // MARK: - 店铺名：邮箱前 8 位 + 随机 2 小写字母 + 随机 2 位数字
+
+    static func makeStoreName(_ email: String) -> String {
+        let local = email.split(separator: "@", maxSplits: 1).first.map(String.init) ?? email
+        let cleaned = String(local.unicodeScalars.filter { v in
+            (v.value >= 48 && v.value <= 57) ||
+            (v.value >= 65 && v.value <= 90) ||
+            (v.value >= 97 && v.value <= 122)
+        }.map { Character($0) })
+        let base = cleaned.isEmpty ? "shop" : String(cleaned.prefix(8))
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
+        let letters = (0..<2).compactMap { _ in alphabet.randomElement() }.map(String.init).joined()
+        return base + letters + String(Int.random(in: 10...99))
+    }
+
+    // MARK: - 接码文件：手机号 + http 链接
+
+    static func parsePhoneLinks(_ text: String) -> [PhoneLink] {
+        var result: [PhoneLink] = []
+        var seen = Set<String>()
+        for rawLine in text.split(whereSeparator: { $0.isNewline }) {
+            let line = cleanLine(String(rawLine))
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            guard let urlRange = line.range(of: "https?://[^\\s,，|]+", options: .regularExpression),
+                  let phone = firstCapture(#"(?<!\d)(1[3-9]\d{9})(?!\d)"#, in: line) else { continue }
+            let url = String(line[urlRange])
+            if seen.contains(phone) { continue }
+            seen.insert(phone)
+            result.append(PhoneLink(phone: phone, url: url))
+        }
+        return result
+    }
+
+    // MARK: - 邮编库：每行 5 位数字（或 ZIP+4）
+
+    static func parseZipCodes(_ text: String) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        for rawLine in text.split(whereSeparator: { $0.isNewline }) {
+            let z = cleanLine(String(rawLine))
+            guard z.range(of: #"^\d{5}(-\d{4})?$"#, options: .regularExpression) != nil else { continue }
+            if seen.contains(z) { continue }
+            seen.insert(z)
+            result.append(z)
+        }
+        return result
+    }
+
+    // MARK: - 按内容自动识别文件类型（工具支持「拖入 TXT 自动识别」）
+
+    static func detect(_ text: String, filename: String) -> AuxFileKind {
+        let lines = text.split(whereSeparator: { $0.isNewline }).prefix(30).map(String.init)
+        let mailLike = lines.filter { $0.contains("@") && ($0.contains("----") || $0.contains("\t")) }.count
+        let httpLike = lines.filter { $0.lowercased().contains("http") }.count
+        let zipLike = lines.filter { line in
+            let z = cleanLine(line)
+            return z.count == 5 && z.allSatisfy { $0.isNumber }
+        }.count
+
+        if mailLike > 0 { return .mailAccounts }
+        if httpLike > 0 { return .phoneLinks }
+        if zipLike > 0 { return .zipCodes }
+        let lower = filename.lowercased()
+        if lower.contains("邮编") || lower.contains("zip") { return .zipCodes }
+        if lower.contains("接码") || lower.contains("sms") { return .phoneLinks }
+        return .mailAccounts
+    }
+
+    // MARK: - 工具
+
+    private static func cleanLine(_ s: String) -> String {
+        s.trimmingCharacters(in: .whitespacesAndNewlines)
+         .trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
+    }
+
+    private static func regexReplace(_ pattern: String, in text: String, with template: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        return regex.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
+    }
+
+    private static func firstCapture(_ pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              match.numberOfRanges >= 2,
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
+    }
+}
