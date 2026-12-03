@@ -9,6 +9,9 @@ final class AppStore: ObservableObject {
     @Published var logText = ""
     /// 外部文件（文件 App 分享 / 文件选择器）待确认的导入结果
     @Published var pendingImport: ImportResult?
+    /// 验证码解析状态：邮箱 -> 结果
+    @Published var codeResults: [UUID: CodeResult] = [:]
+    @Published var parsingCodes: Set<UUID> = []
 
     private let accountsKey = "mailhub.accounts.v1"
     private let service = "com.mailhub.credentials"
@@ -135,6 +138,50 @@ final class AppStore: ObservableObject {
     private func updateStatus(for id: UUID, status: AccountStatus) {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
         accounts[index].status = status
+    }
+
+    // MARK: - 验证码提取
+
+    /// 解析指定邮箱最近一封含验证码的邮件
+    func parseCode(for account: MailAccount) async {
+        await MainActor.run { parsingCodes.insert(account.id) }
+        defer { Task { await MainActor.run { parsingCodes.remove(account.id) } } }
+
+        do {
+            let client = IMAPClient(host: account.host, port: UInt16(account.port))
+            try await client.connect()
+            if !account.oauthToken.isEmpty {
+                try await client.loginOAuth2(user: account.email, token: account.oauthToken)
+            } else {
+                try await client.login(user: account.email, password: account.password)
+            }
+            try await client.select()
+            // 先拿最近 15 封的正文，按时间倒序找验证码
+            let mails = try await client.fetchBodies(limit: 15)
+            try? await client.logout()
+
+            let candidates = CodeExtractor.extract(from: mails)
+            if let first = candidates.first {
+                await MainActor.run { codeResults[account.id] = first }
+                appendLog("✓ \(account.email) 验证码: \(first.code)（\(first.subject)）")
+            } else {
+                await MainActor.run {
+                    codeResults[account.id] = CodeResult(
+                        code: "未找到", subject: "最近 \(mails.count) 封无验证码",
+                        date: "", source: ""
+                    )
+                }
+                appendLog("✗ \(account.email) 未找到验证码（扫描 \(mails.count) 封）")
+            }
+        } catch {
+            await MainActor.run {
+                codeResults[account.id] = CodeResult(
+                    code: "失败", subject: error.localizedDescription,
+                    date: "", source: ""
+                )
+            }
+            appendLog("✗ \(account.email) 解析失败: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - 同步邮件
