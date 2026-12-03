@@ -458,6 +458,16 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("取信通道") {
+                    Toggle(isOn: $store.httpsOnly) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("强制使用 HTTPS 443 通道")
+                            Text("IMAP 993 被网络拦截时开启，跳过超时等待，直接用 Graph / Outlook REST 取信")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Section("批量操作") {
                     Button {
                         Task { await store.checkAllAccounts() }

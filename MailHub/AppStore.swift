@@ -32,6 +32,8 @@ final class AppStore: ObservableObject {
     /// 验证码解析状态：邮箱 -> 结果
     @Published var codeResults: [UUID: CodeResult] = [:]
     @Published var parsingCodes: Set<UUID> = []
+    /// 一旦检测到 IMAP 993 不可用，后续账号直接走 HTTPS 443，避免每个都等超时
+    @Published var httpsOnly = false
 
     private let accountsKey = "mailhub.accounts.v1"
     private let service = "com.mailhub.credentials"
@@ -231,29 +233,51 @@ final class AppStore: ObservableObject {
     /// 取最近邮件：优先 IMAP 993（收件箱+垃圾箱），失败自动切换到 HTTPS 443。
     /// 这是解决「手机网络封 993、NWError 0 / 连接已断开」的关键兜底。
     private func fetchMails(for account: MailAccount, limit: Int = 15) async throws -> [FetchedMail] {
-        var imapError: Error = IMAPError.disconnected
-        do {
-            let client = try await makeAuthenticatedClient(for: account)
+        let skipIMAP = await MainActor.run { httpsOnly }
+
+        if !skipIMAP {
+            var imapError: Error = IMAPError.disconnected
             do {
-                let mails = try await client.fetchBodies(limit: limit)
-                try? await client.logout()
-                if !mails.isEmpty { return dedupe(mails) }
-                imapError = GraphMailError.empty
+                let client = try await makeAuthenticatedClient(for: account)
+                do {
+                    let mails = try await client.fetchBodies(limit: limit)
+                    try? await client.logout()
+                    if !mails.isEmpty { return dedupe(mails) }
+                    imapError = GraphMailError.empty
+                } catch {
+                    try? await client.logout()
+                    imapError = error
+                }
             } catch {
-                try? await client.logout()
                 imapError = error
             }
-        } catch {
-            imapError = error
+            appendLog("↻ \(account.email) IMAP 不可用（\(imapError.localizedDescription)），改用 HTTPS 443 通道")
+            await MainActor.run {
+                if !httpsOnly {
+                    httpsOnly = true
+                    appendLog("⚙ 已切换为 HTTPS 443 优先模式，后续账号不再等待 IMAP 超时")
+                }
+            }
+            // 无论 HTTPS 是否成功，都把 IMAP 错误保留用于最终报错
+            return try await fetchViaHTTPS(for: account, limit: limit, imapError: imapError)
         }
 
-        appendLog("↻ \(account.email) IMAP 不可用（\(imapError.localizedDescription)），改用 HTTPS 443 通道")
+        return try await fetchViaHTTPS(for: account, limit: limit,
+                                       imapError: IMAPError.disconnected)
+    }
+
+    private func fetchViaHTTPS(for account: MailAccount, limit: Int,
+                               imapError: Error) async throws -> [FetchedMail] {
         do {
             let token = try await webAccessToken(for: account)
             let mails = try await GraphMailClient.fetchMails(accessToken: token, limit: limit)
             appendLog("✓ \(account.email) HTTPS 通道取到 \(mails.count) 封邮件")
             return dedupe(mails)
         } catch {
+            if await MainActor.run({ httpsOnly }) {
+                // 已经确认 IMAP 不通，HTTPS 是唯一通道，直接给出 HTTPS 的错误
+                throw error
+            }
             throw AuthStageError.bothChannelsFailed(imap: imapError, https: error)
         }
     }
@@ -295,10 +319,10 @@ final class AppStore: ObservableObject {
     private func checkAccount(_ account: MailAccount) async {
         await updateStatus(for: account.id, status: .connecting)
         do {
-            let client = try await makeAuthenticatedClient(for: account)
-            try? await client.logout()
+            // 与解析共用双通道，避免「检测失败但解析成功」的矛盾
+            let mails = try await fetchMails(for: account, limit: 1)
             await updateStatus(for: account.id, status: .online)
-            appendLog("✓ \(account.email) 连接成功\(account.oauthToken.isEmpty ? "" : " (OAuth2)")")
+            appendLog("✓ \(account.email) 连通（\(mails.count) 封样本）")
         } catch {
             await updateStatus(for: account.id, status: .failed)
             appendLog("✗ \(account.email) \(error.localizedDescription)")

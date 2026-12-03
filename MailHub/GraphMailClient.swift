@@ -26,18 +26,23 @@ enum GraphMailClient {
     static func fetchMails(accessToken: String, limit: Int = 15) async throws -> [FetchedMail] {
         let urls = buildEndpoints(limit: limit)
         var collected: [FetchedMail] = []
-        var lastError: Error = GraphMailError.empty
+        var failures: [String] = []
 
         for urlString in urls {
             do {
                 let mails = try await request(urlString: urlString, token: accessToken)
                 collected.append(contentsOf: mails)
             } catch {
-                lastError = error
+                let host = URL(string: urlString)?.host ?? "接口"
+                let api = urlString.contains("graph.microsoft.com") ? "Graph" : "Outlook REST"
+                failures.append("\(api)(\(host)): \(error.localizedDescription)")
             }
         }
 
-        if collected.isEmpty { throw lastError }
+        if collected.isEmpty {
+            if failures.isEmpty { throw GraphMailError.empty }
+            throw GraphMailError.http(0, "全部接口失败 -> " + failures.joined(separator: " | "))
+        }
 
         // 去重（同一封邮件可能同时被 Graph 与 Outlook REST 返回）
         var seen = Set<String>()
