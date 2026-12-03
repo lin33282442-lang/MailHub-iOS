@@ -119,7 +119,7 @@ enum TokenRefresher {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await URLSession.shared.dataTask(for: request)
+            (data, response) = try await URLSession.shared.data(for: request)
         } catch {
             throw TokenRefreshError.network(error)
         }
