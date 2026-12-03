@@ -8,16 +8,22 @@
 - 批量连通性检测（并发，状态标记）
 - 拉取 INBOX 邮件头（UID / 发件人 / 收件人 / 主题 / 日期 / 大小）
 - 关键词搜索、导出 CSV 清单
+- **TXT 文件批量导入**：自动识别邮箱/密码、推断 IMAP 服务器、去重、兼容 UTF-8/GBK
 - 运行日志
+
+## 仓库与编译状态
+
+- 仓库：`https://github.com/lin33282442-lang/MailHub-iOS`（私有）
+- 工作流：`.github/workflows/build-ipa.yml`（Build MailHub IPA）
+- 触发方式：push 到 main，或在 Actions 页面点 **Run workflow**
+- 编译配置参考 RemoteCast 实测：使用 `macos-15-intel` runner（ARM 池易被取消），`ldid` ad-hoc 签名，无需 Apple Developer 账号
+- 编译完成后在 Artifacts 下载 `MailHub-TrollStore`（zip 包，内含 `MailHub.ipa`）
 
 ## 编译（无需 Mac）
 
-1. 把本目录推送到你的 GitHub 仓库的 `main` 分支。
-2. 打开仓库 → Actions 标签 → 找到 **Build MailHub IPA** → 点 **Run workflow**。
-3. 等待约 3–6 分钟，运行完成后在 Artifacts 下载 `MailHub-IPA`（zip 包，内含 `MailHub.ipa`）。
-4. 解压得到 `MailHub.ipa`。
-
-> 每次 `git push` 到 main 也会自动触发编译。
+1. 打开仓库 → Actions 标签 → 找到 **Build MailHub IPA** → 点 **Run workflow**。
+2. 等待约 3–6 分钟，运行完成后在 Artifacts 下载 `MailHub-TrollStore`。
+3. 解压得到 `MailHub.ipa`。
 
 ## 安装到 iOS 16.0.2（巨魔）
 
@@ -36,12 +42,33 @@ apple-magnifier://install?url=https://你的地址/MailHub.ipa
 
 ## 使用
 
-1. 打开 App → 账号页 → 右上角 `+` 添加邮箱。
+1. 打开 App → 账号页 → 点「添加邮箱账号」手动添加，或点「从 TXT 文件导入账号」批量导入。
    - IMAP 常用主机：163 为 `imap.163.com`、QQ 为 `imap.qq.com`、Gmail 为 `imap.gmail.com`。
    - 密码填**授权码**（多数邮箱需在网页设置里开启 IMAP 并生成授权码）。
-2. 点左上角「检测」批量验证账号连通性。
-3. 切到邮件页，点右上角同步按钮拉取最近 50 封。
+2. 点「批量检测全部账号」验证账号连通性。
+3. 切到邮件页，点「同步邮件」拉取最近 50 封。
 4. 设置页可导出 CSV、查看日志。
+
+### TXT 导入格式
+
+在账号页点「从 TXT 文件导入账号」，从「文件」App 选择 `.txt` 文件。每行一个账号，支持以下常见写法（混用也可）：
+
+```
+a@qq.com:授权码
+b@163.com----授权码
+c@gmail.com;授权码
+d@outlook.com|授权码
+e@foxmail.com 授权码
+f@sina.com----授权码----imap.sina.com.cn
+```
+
+识别规则：
+- 自动提取邮箱地址，按 `: , ; | 空格 ----` 等分隔符拆分密码
+- 第三段若看起来像域名（如 `imap.sina.com.cn`），作为自定义 IMAP 主机
+- 根据邮箱域名自动推断主流服务商的 IMAP 主机（QQ / 163 / Gmail / Outlook / Yahoo / 新浪 / iCloud 等）
+- 自动跳过空行、`#` / `//` 注释行、CSV 表头；按邮箱去重
+- 导入前弹出预览页，确认后才写入；已存在的账号不会重复添加
+- 文本编码：优先 UTF-8，自动回退 GB18030/GBK（兼容中文 Windows 生成的 TXT）
 
 ## 注意事项
 
