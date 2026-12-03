@@ -85,11 +85,14 @@ McnabbSolymani596@hotmail.com----lqnxuvz4125----9e5f94bc-e8a4-4e73-b8be-63364c29
 - **认证流程**：先用 client_id + refresh_token 向微软端点换取短期 `access_token`，再用后者走 **XOAUTH2** 登录 IMAP。refresh_token 不能直接当 access_token 用（那样会认证失败）
 - 换 token 采用**端点 × scope 双循环**（对齐 PC 端「注册表格生成工具」）：
   - 端点：`consumers/oauth2/v2.0/token` → `common/oauth2/v2.0/token` → 旧 `login.live.com/oauth20_token.srf`
-  - scope：`IMAP.AccessAsUser.All offline_access` → `outlook.office.com/.default offline_access`；Web 通道另试 `graph.microsoft.com/Mail.Read`
+  - IMAP 通道 scope：`outlook.office.com/IMAP.AccessAsUser.All offline_access` → `outlook.office.com/.default offline_access`
+  - HTTPS 通道 scope（真实账号实测确定）：`graph.microsoft.com/.default offline_access` → `outlook.office.com/.default offline_access` → `IMAP.AccessAsUser.All` → 不传 scope（继承权限）→ 旧 Live 端点
+  - **token 的 audience 必须与接口配对**：`graph.microsoft.com/.default` 换出的 token 只能打 Graph；`outlook.office.com` / 无 scope 换出的 token 只能打 Outlook REST v2.0。混用会稳定返回 `401 InvalidAuthenticationToken`。裸 `Mail.Read` 在该 client_id 上会 `AADSTS70000` 失败，已移除
   - 成功后内存缓存 50 分钟
 - **refresh_token 轮换**：v2.0 端点每次刷新会返回新的 refresh_token，App 会自动写回 Keychain，避免第二次解析全部失效
 - **IMAP 主机双回退**：`outlook.office365.com` ↔ `imap-mail.outlook.com`
-- **双通道取信**（关键）：IMAP 993 连接失败或超时（20 秒）时，自动改用 HTTPS 443 的 Graph / Outlook REST 拉邮件。若日志出现 `改用 HTTPS 443 通道` 即表示已兜底成功；若两条通道都失败，错误会同时列出两端原因
+- **双通道取信**（关键）：IMAP 993 连接失败或超时（8 秒）时，自动改用 HTTPS 443 的 Microsoft Graph 拉邮件（Outlook REST v2.0 兜底），扫描 `/me/messages`、`junkemail`、`inbox` 三个列表并取正文。日志会显示 `走 Microsoft Graph 通道（HTTPS 443）`。Graph 主通道与 Outlook REST 兜底均在真实 Hotmail 账号上验证过 HTTP 200；Outlook REST 不支持 `$orderby`，故只带 `$top`
+- 一旦检测到 993 不通会自动切「HTTPS 优先」模式，后续账号不再等待超时；也可在设置页手动开启「强制使用 HTTPS 443 通道」
 - 若日志出现 `NWError error 0` 或 `连接已断开`：说明 993 端口被当前网络（WiFi / 运营商 / 越狱网络配置）拦截，属网络层问题，不是账号或代码问题；App 会自动走 443 兜底
 - **收件箱 + 垃圾箱**都会扫描（验证码邮件常被投递到垃圾箱）；正文解码已修正 CRLF 换行与 `BODY.PEEK[]` 响应
 - **验证码规则**：先去页脚（版权/退订），再按中英关键词就近 0~20 字符取 4~8 位数字，支持 `1 2 3 4 5 6` 空格分隔写法，排除年份与全相同数字，兜底独立 6 位数字及 6~10 位字母数字混合码

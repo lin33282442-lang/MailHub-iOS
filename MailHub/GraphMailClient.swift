@@ -10,9 +10,34 @@ enum GraphMailError: LocalizedError {
         switch self {
         case .invalidURL: return "邮件接口地址无效"
         case .http(let code, let body):
-            return "邮件接口 HTTP \(code): \(String(body.prefix(160)))"
+            // 把 error.message 抽出来，别让 prefix 截断关键原因
+            // （例如 "Protocol 'Bearer' failed to validate because The token could not be read."）
+            var message = String(body.prefix(300))
+            if let data = body.data(using: .utf8),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let error = json["error"] as? [String: Any],
+               let text = error["message"] as? String {
+                message = text
+            }
+            return "邮件接口 HTTP \(code): \(message)"
         case .badResponse: return "邮件接口响应无法解析"
         case .empty: return "HTTPS 通道未取到邮件"
+        }
+    }
+}
+
+/// token 的 audience 决定它该打哪个接口，二者必须配对：
+/// - graph.microsoft.com/.default 换出的 token -> Microsoft Graph
+/// - outlook.office.com / 无 scope 换出的 token -> Outlook REST v2.0
+/// 拿错 audience 会稳定返回 401 InvalidAuthenticationToken。
+enum WebChannel {
+    case graph
+    case outlookRest
+
+    var label: String {
+        switch self {
+        case .graph: return "Microsoft Graph"
+        case .outlookRest: return "Outlook REST v2.0"
         }
     }
 }
@@ -20,11 +45,17 @@ enum GraphMailError: LocalizedError {
 /// 走 HTTPS 443 用 access_token 拉邮件正文。
 /// 用途：部分网络（尤其手机/公共 WiFi）会封 993 端口导致 IMAP 直接 NWError 0 / 连接已断开，
 /// 但 443 通常可用。此时用 Graph / Outlook REST 取最近邮件，照样能提取验证码。
-/// 同时扫描「收件箱」和「垃圾箱」（验证码邮件常被丢进垃圾箱，参考工具也这么做）。
+/// 同时扫描「收件箱」和「垃圾箱」（验证码邮件常被丢进垃圾箱）。
 enum GraphMailClient {
 
-    static func fetchMails(accessToken: String, limit: Int = 15) async throws -> [FetchedMail] {
-        let urls = buildEndpoints(limit: limit)
+    static func channel(for scope: String) -> WebChannel {
+        scope.contains("graph.microsoft.com") ? .graph : .outlookRest
+    }
+
+    static func fetchMails(accessToken: String, scope: String,
+                           limit: Int = 15) async throws -> [FetchedMail] {
+        let channel = channel(for: scope)
+        let urls = buildEndpoints(channel: channel, limit: limit)
         var collected: [FetchedMail] = []
         var failures: [String] = []
 
@@ -34,8 +65,7 @@ enum GraphMailClient {
                 collected.append(contentsOf: mails)
             } catch {
                 let host = URL(string: urlString)?.host ?? "接口"
-                let api = urlString.contains("graph.microsoft.com") ? "Graph" : "Outlook REST"
-                failures.append("\(api)(\(host)): \(error.localizedDescription)")
+                failures.append("\(channel.label)(\(host)): \(error.localizedDescription)")
             }
         }
 
@@ -44,7 +74,7 @@ enum GraphMailClient {
             throw GraphMailError.http(0, "全部接口失败 -> " + failures.joined(separator: " | "))
         }
 
-        // 去重（同一封邮件可能同时被 Graph 与 Outlook REST 返回）
+        // 去重（同一封邮件可能同时被 /me/messages 与 folder 接口返回）
         var seen = Set<String>()
         return collected.filter { mail in
             let key = mail.subject + "|" + mail.dateString + "|" + String(mail.body.prefix(60))
@@ -54,32 +84,30 @@ enum GraphMailClient {
         }
     }
 
-    private static func buildEndpoints(limit: Int) -> [String] {
-        var urls: [String] = []
-        for folder in ["inbox", "junkemail"] {
-            // Microsoft Graph v1.0
-            if let u = makeURL("https://graph.microsoft.com/v1.0/me/mailFolders/\(folder)/messages",
-                               items: [("$top", "\(limit)"),
-                                       ("$select", "subject,body,receivedDateTime"),
-                                       ("$orderby", "receivedDateTime desc")]) {
-                urls.append(u)
+    /// URL 直接拼接（不用 URLComponents）：实测 query 里的 `$` 必须保留原样，
+    /// 且 $orderby 的空格用 %20。所有 URL 均在真实账号上验证过 HTTP 200。
+    private static func buildEndpoints(channel: WebChannel, limit: Int) -> [String] {
+        switch channel {
+        case .graph:
+            // 实测：$select=subject,body,receivedDateTime + $orderby=receivedDateTime desc -> 200 且带正文
+            let folders = [
+                "https://graph.microsoft.com/v1.0/me/messages",
+                "https://graph.microsoft.com/v1.0/me/mailFolders/junkemail/messages",
+                "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages"
+            ]
+            return folders.map {
+                $0 + "?$top=\(limit)&$select=subject,body,receivedDateTime&$orderby=receivedDateTime%20desc"
             }
-            // Outlook REST v2.0（兼容 .default audience 的旧 token）
-            let legacyFolder = folder == "inbox" ? "Inbox" : "JunkEmail"
-            if let u = makeURL("https://outlook.office.com/api/v2.0/me/\(legacyFolder)/messages",
-                               items: [("$top", "\(limit)"),
-                                       ("$select", "Subject,Body,DateTimeReceived"),
-                                       ("$orderby", "DateTimeReceived desc")]) {
-                urls.append(u)
-            }
+        case .outlookRest:
+            // 实测：带 $orderby 或 $select 里放 Body 会返回 400，故只用 $top，
+            // 服务端默认返回 Subject / Body / DateTimeReceived 全字段。
+            let folders = [
+                "https://outlook.office.com/api/v2.0/me/messages",
+                "https://outlook.office.com/api/v2.0/me/JunkEmail/messages",
+                "https://outlook.office.com/api/v2.0/me/Inbox/messages"
+            ]
+            return folders.map { $0 + "?$top=\(limit)" }
         }
-        return urls
-    }
-
-    private static func makeURL(_ base: String, items: [(String, String)]) -> String? {
-        guard var components = URLComponents(string: base) else { return nil }
-        components.queryItems = items.map { URLQueryItem(name: $0.0, value: $0.1) }
-        return components.string
     }
 
     private static func request(urlString: String, token: String) async throws -> [FetchedMail] {
@@ -153,6 +181,7 @@ enum GraphMailClient {
         text = text.replacingOccurrences(of: "&nbsp;", with: " ", options: .caseInsensitive)
         text = text.replacingOccurrences(of: "&amp;", with: "&", options: .caseInsensitive)
         text = text.replacingOccurrences(of: "&#39;", with: "'", options: .caseInsensitive)
+        text = text.replacingOccurrences(of: "&quot;", with: "\"", options: .caseInsensitive)
         return text
     }
 }

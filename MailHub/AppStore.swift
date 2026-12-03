@@ -161,7 +161,8 @@ final class AppStore: ObservableObject {
         var lastError: Error = IMAPError.disconnected
 
         for (index, host) in hosts.enumerated() {
-            let client = IMAPClient(host: host, port: UInt16(account.port))
+            // 993 被封时要尽快失败并切到 443，避免每个账号都干等
+            let client = IMAPClient(host: host, port: UInt16(account.port), timeout: 8)
             do {
                 do {
                     try await client.connect()
@@ -215,10 +216,14 @@ final class AppStore: ObservableObject {
         appendLog("↻ \(email) refresh_token 已轮换并保存")
     }
 
-    /// 用 Web scope 换取能调 Graph / Outlook REST 的 access_token（走 443）
-    private func webAccessToken(for account: MailAccount) async throws -> String {
+    /// 用 Web scope 换取能调 Graph / Outlook REST 的 access_token（走 443）。
+    /// 返回带 scopeUsed 的结果：token 的 audience 决定该打哪个接口，不能混用。
+    private func webCredential(for account: MailAccount) async throws -> TokenResult {
         if account.clientId.isEmpty {
-            if !account.oauthToken.isEmpty { return account.oauthToken }
+            if !account.oauthToken.isEmpty {
+                return TokenResult(accessToken: account.oauthToken,
+                                   refreshToken: account.oauthToken, scopeUsed: "")
+            }
             throw TokenRefreshError.noAccessToken("缺少 client_id，无法换取 Web 令牌")
         }
         let result = try await TokenRefresher.exchange(
@@ -227,7 +232,7 @@ final class AppStore: ObservableObject {
             scopes: TokenRefresher.webScopes
         )
         await saveRotatedToken(result.refreshToken, for: account.email)
-        return result.accessToken
+        return result
     }
 
     /// 取最近邮件：优先 IMAP 993（收件箱+垃圾箱），失败自动切换到 HTTPS 443。
@@ -269,8 +274,11 @@ final class AppStore: ObservableObject {
     private func fetchViaHTTPS(for account: MailAccount, limit: Int,
                                imapError: Error) async throws -> [FetchedMail] {
         do {
-            let token = try await webAccessToken(for: account)
-            let mails = try await GraphMailClient.fetchMails(accessToken: token, limit: limit)
+            let cred = try await webCredential(for: account)
+            let channel = GraphMailClient.channel(for: cred.scopeUsed)
+            appendLog("↻ \(account.email) 走 \(channel.label) 通道（HTTPS 443）")
+            let mails = try await GraphMailClient.fetchMails(
+                accessToken: cred.accessToken, scope: cred.scopeUsed, limit: limit)
             appendLog("✓ \(account.email) HTTPS 通道取到 \(mails.count) 封邮件")
             return dedupe(mails)
         } catch {

@@ -6,6 +6,11 @@ import Foundation
 struct TokenResult {
     let accessToken: String
     let refreshToken: String
+    /// 成功时实际请求的 scope —— 决定这个 token 能访问哪个 API。
+    /// 含 "graph.microsoft.com" -> Microsoft Graph；否则 -> Outlook REST / IMAP。
+    /// 空串表示未传 scope（继承签发时授予的权限）。
+    /// 必须随 token 一起返回给调用方，否则会拿 IMAP audience 的 token 去撞 Graph（HTTP 401）。
+    let scopeUsed: String
 }
 
 enum TokenRefreshError: LocalizedError {
@@ -18,7 +23,7 @@ enum TokenRefreshError: LocalizedError {
         switch self {
         case .invalidEndpoint: return "OAuth 端点无效"
         case .httpStatus(let code, let body):
-            return "换取令牌失败 HTTP \(code): \(String(body.prefix(200)))"
+            return "换取令牌失败 HTTP \(code): \(String(body.prefix(300)))"
         case .noAccessToken(let msg): return "未获取到 access_token: \(msg)"
         case .network(let endpoint, let e):
             return "连接微软令牌端点失败(\(host(of: endpoint))): \(e.localizedDescription)"
@@ -44,19 +49,27 @@ enum TokenRefresher {
         "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
         "https://login.microsoftonline.com/common/oauth2/v2.0/token"
     ]
-    /// 与参考工具一致：IMAP 专用 scope + .default 兜底
+    /// IMAP 993 专用 scope
     static let imapScopes = [
         "https://outlook.office.com/IMAP.AccessAsUser.All offline_access",
         "https://outlook.office.com/.default offline_access"
     ]
-    /// HTTPS 443 拉邮件用的 scope（Graph / Outlook REST 两种 audience 都覆盖）
+
+    /// HTTPS 443 拉邮件用的 scope —— 顺序由 2026-12-04 在真实账号上实测确定：
+    ///   graph.microsoft.com/.default      -> Graph /me/messages HTTP 200（可取正文）
+    ///   outlook.office.com/.default       -> Graph 401，但 Outlook REST v2.0 HTTP 200
+    ///   裸 Mail.Read / 裸 .default        -> AADSTS70000 / AADSTS70011 直接失败
+    ///   ""（不传 scope，继承权限）        -> Outlook REST v2.0 HTTP 200
+    /// 关键点：exchange() 返回第一个成功的组合，其 scope 会随 token 一起交给调用方，
+    /// 调用方据此选对应 audience 的接口，绝不混用。
     static let webScopes = [
-        "https://graph.microsoft.com/Mail.Read offline_access",
-        "https://outlook.office.com/.default offline_access",
         "https://graph.microsoft.com/.default offline_access",
-        "https://outlook.office.com/IMAP.AccessAsUser.All offline_access"
+        "https://outlook.office.com/.default offline_access",
+        "https://outlook.office.com/IMAP.AccessAsUser.All offline_access",
+        ""
     ]
 
+    private static let liveEndpoint = "https://login.live.com/oauth20_token.srf"
     private static var cache: [String: (TokenResult, Date)] = [:]
     private static let lock = NSLock()
 
@@ -66,7 +79,7 @@ enum TokenRefresher {
                            scopes: imapScopes).accessToken
     }
 
-    /// 端点 x scope 双循环，返回第一个成功的结果（含轮换后的 refresh_token）
+    /// 端点 x scope 双循环，返回第一个成功的结果（含轮换后的 refresh_token 与实际使用的 scope）
     static func exchange(clientId: String, refreshToken: String,
                          scopes: [String]) async throws -> TokenResult {
         let key = String(refreshToken.prefix(80)) + "|" + (scopes.first ?? "")
@@ -98,8 +111,8 @@ enum TokenRefresher {
 
         // 最后再试旧 Live SDK 端点（不带 scope，沿用签发时的权限）
         do {
-            return try await request(endpoint: "https://login.live.com/oauth20_token.srf",
-                                     clientId: clientId, refreshToken: refreshToken, scope: nil)
+            return try await request(endpoint: liveEndpoint, clientId: clientId,
+                                     refreshToken: refreshToken, scope: "")
         } catch {
             throw lastError
         }
@@ -120,11 +133,11 @@ enum TokenRefresher {
     }
 
     private static func request(endpoint: String, clientId: String,
-                                refreshToken: String, scope: String?) async throws -> TokenResult {
+                                refreshToken: String, scope: String) async throws -> TokenResult {
         guard let url = URL(string: endpoint) else { throw TokenRefreshError.invalidEndpoint }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
+        request.timeoutInterval = 15
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
@@ -134,7 +147,8 @@ enum TokenRefresher {
             "grant_type=refresh_token",
             "refresh_token=\(formEncode(refreshToken))"
         ]
-        if let scope = scope {
+        // 空 scope = 不传该字段，让端点沿用 refresh_token 签发时的权限
+        if !scope.isEmpty {
             fields.append("scope=\(formEncode(scope))")
         }
         request.httpBody = fields.joined(separator: "&").data(using: .utf8)
@@ -150,7 +164,7 @@ enum TokenRefresher {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let bodyString = String(data: data, encoding: .utf8) ?? ""
         guard let decoded = try? JSONDecoder().decode(TokenResponse.self, from: data) else {
-            throw TokenRefreshError.noAccessToken("响应无法解析: \(String(bodyString.prefix(160)))")
+            throw TokenRefreshError.noAccessToken("响应无法解析: \(String(bodyString.prefix(200)))")
         }
         if let err = decoded.error {
             throw TokenRefreshError.noAccessToken("\(err) \(decoded.error_description ?? "")")
@@ -159,6 +173,7 @@ enum TokenRefresher {
             throw TokenRefreshError.httpStatus(status, bodyString)
         }
         return TokenResult(accessToken: token,
-                           refreshToken: decoded.refresh_token ?? refreshToken)
+                           refreshToken: decoded.refresh_token ?? refreshToken,
+                           scopeUsed: scope)
     }
 }
