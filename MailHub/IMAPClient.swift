@@ -112,6 +112,22 @@ final class IMAPClient {
         return parseFetch(fetch)
     }
 
+    /// 拉取最近若干封邮件的完整正文（UID + 日期 + 全文）
+    func fetchBodies(limit: Int = 15) async throws -> [FetchedMail] {
+        let search = try await run("UID SEARCH ALL")
+        let uids = parseSearch(search).suffix(limit).reversed()
+        guard !uids.isEmpty else { return [] }
+
+        var results: [FetchedMail] = []
+        for uid in uids {
+            let response = try await run("UID FETCH \(uid) (UID RFC822.SIZE BODY.PEEK[])")
+            if let mail = parseMail(response, uid: uid) {
+                results.append(mail)
+            }
+        }
+        return results
+    }
+
     func logout() async throws {
         _ = try? await run("LOGOUT")
         connection?.cancel()
@@ -243,6 +259,80 @@ final class IMAPClient {
         return results
     }
 
+    /// 从 UID FETCH 响应中提取邮件原文并解码出正文文本
+    private func parseMail(_ text: String, uid: UInt32) -> FetchedMail? {
+        // 找到 "BODY[] {n}" 之后的 literal（readLine 已把 literal 并入该行，用 \n 分隔）
+        guard let bodyMarker = text.range(of: "BODY[]") else { return nil }
+        var body = String(text[bodyMarker.upperBound...])
+        // 跳过 "{123}" 长度标记和紧跟的换行
+        if let brace = body.firstIndex(of: "{"), let close = body.firstIndex(of: "}") {
+            body = String(body[body.index(after: close)...])
+        }
+        body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let subject = decodeMIME(headerValue("Subject", in: text))
+        let date = headerValue("Date", in: text)
+        let plain = decodeMailBody(body)
+        return FetchedMail(uid: uid, subject: subject.isEmpty ? "(无主题)" : subject,
+                           dateString: date, body: plain)
+    }
+
+    /// 解码邮件正文：处理 Content-Transfer-Encoding（base64 / quoted-printable）与 HTML 标签
+    private func decodeMailBody(_ raw: String) -> String {
+        var body = raw
+        // 分离头部与正文（第一个空行）
+        if let sep = body.range(of: "\n\n") {
+            let head = String(body[..<sep.lowerBound])
+            let content = String(body[sep.upperBound...])
+            let encoding = headerValue("Content-Transfer-Encoding", in: head).lowercased()
+            if encoding.contains("base64") {
+                let cleaned = content.filter { !$0.isWhitespace }
+                if let data = Data(base64Encoded: cleaned) {
+                    body = String(data: data, encoding: .utf8)
+                        ?? String(decoding: data, as: UTF8.self)
+                }
+            } else if encoding.contains("quoted-printable") {
+                body = decodeQuotedPrintable(content)
+            } else {
+                body = content
+            }
+        }
+        // 去 HTML 标签
+        if body.contains("<") && body.contains(">") {
+            body = stripHTML(body)
+        }
+        return body
+    }
+
+    private func decodeQuotedPrintable(_ text: String) -> String {
+        var result = ""
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            if text[idx] == "=",
+               let next = text.index(idx, offsetBy: 1, limitedBy: text.endIndex),
+               next < text.endIndex {
+                let hex = String(text[next...].prefix(2))
+                if hex.count == 2, let value = UInt8(hex, radix: 16) {
+                    result.append(Character(UnicodeScalar(value)))
+                    idx = text.index(next, offsetBy: 2)
+                    continue
+                }
+            }
+            result.append(text[idx])
+            idx = text.index(after: idx)
+        }
+        return result
+    }
+
+    private func stripHTML(_ html: String) -> String {
+        var text = html
+        text = text.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(of: "</p>", with: "\n", options: .caseInsensitive)
+        let pattern = "<[^>]+>"
+        text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        return text
+    }
+
     private func extractNumber(after marker: String, in text: String) -> UInt32? {
         guard let range = text.range(of: marker) else { return nil }
         let rest = text[range.upperBound...]
@@ -302,4 +392,12 @@ struct FetchedHeader: Identifiable, Hashable {
     let subject: String
     let dateString: String
     let size: UInt32
+}
+
+struct FetchedMail: Identifiable, Hashable {
+    var id: UInt32 { uid }
+    let uid: UInt32
+    let subject: String
+    let dateString: String
+    let body: String
 }
