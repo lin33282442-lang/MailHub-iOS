@@ -48,6 +48,22 @@ final class AppStore: ObservableObject {
         saveAccounts()
     }
 
+    /// 批量导入：自动跳过与现有账号重复的邮箱，返回实际导入数量
+    func addAccounts(_ newAccounts: [MailAccount]) -> Int {
+        var existing = Set(accounts.map { $0.email.lowercased() })
+        var added = 0
+        for account in newAccounts {
+            let key = account.email.lowercased()
+            guard !key.isEmpty, !existing.contains(key) else { continue }
+            existing.insert(key)
+            accounts.append(account)
+            added += 1
+        }
+        if added > 0 { saveAccounts() }
+        appendLog("TXT 导入完成：新增 \(added) 个，跳过重复 \(newAccounts.count - added) 个")
+        return added
+    }
+
     func updateAccount(_ account: MailAccount) {
         guard let index = accounts.firstIndex(where: { $0.id == account.id }) else { return }
         accounts[index] = account
@@ -154,6 +170,10 @@ final class AppStore: ObservableObject {
     }
 
     // MARK: - 日志
+
+    func log(_ line: String) {
+        appendLog(line)
+    }
 
     private func appendLog(_ line: String) {
         let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
