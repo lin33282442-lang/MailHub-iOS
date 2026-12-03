@@ -684,6 +684,33 @@ final class AppStore: ObservableObject {
         }
     }
 
+    // MARK: 翻页自动收码：补齐缺失的码，双码齐全后自动停止
+
+    /// 真实验证码（"失败 / 暂无短信 / 无链接 / 未提取" 都不算出码）
+    static func isRealCode(_ code: String) -> Bool {
+        !code.isEmpty && !["失败", "暂无短信", "无链接", "未提取"].contains(code)
+    }
+
+    /// 这一页的邮箱码与手机码是否都拿到了
+    @MainActor
+    func bothCodesReady(for id: UUID) -> Bool {
+        guard let p = profiles.first(where: { $0.id == id }) else { return false }
+        return Self.isRealCode(p.mailCode) && Self.isRealCode(p.phoneCode)
+    }
+
+    /// 只收取尚未出码的通道；已出码的不再重复请求，避免触发限流
+    @MainActor
+    func fetchMissingCodes(for id: UUID) async {
+        guard let p = profiles.first(where: { $0.id == id }) else { return }
+        let needMail = !Self.isRealCode(p.mailCode)
+        let needPhone = !Self.isRealCode(p.phoneCode)
+        guard needMail || needPhone else { return }
+        await withTaskGroup(of: Void.self) { group in
+            if needMail { group.addTask { await self.fetchMailCode(for: id) } }
+            if needPhone { group.addTask { await self.fetchPhoneCode(for: id) } }
+        }
+    }
+
     // MARK: - 日志
 
     func log(_ line: String) {

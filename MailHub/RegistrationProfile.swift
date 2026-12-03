@@ -30,13 +30,14 @@ enum AuxFileKind {
 /// 资料生成规则，逐条复刻自参考工具（PyInstaller 内嵌脚本）
 enum ProfileGenerator {
 
-    // MARK: - 姓名：BuenaSzczurek089@hotmail.com -> Buena Szczurek
+    // MARK: - 姓名：在邮箱前缀的每个大写字母处分割，段与段之间换行（"加空行"）
+    // BuenaSzczurek089@hotmail.com -> "Buena\nSzczurek"
 
     static func nameFromEmail(_ email: String) -> String {
         var local = email.split(separator: "@", maxSplits: 1).first.map(String.init) ?? email
         local = regexReplace(#"\d+$"#, in: local, with: "")
 
-        // 按 [._\-+]+ 切段
+        // 先按 [._\-+]+ 切段，再在每段的大写字母边界处断开
         let joined = regexReplace("[._\\-+]+", in: local, with: "\u{1}")
         var words: [String] = []
         for seg in joined.split(separator: "\u{1}", omittingEmptySubsequences: true) {
@@ -44,8 +45,15 @@ enum ProfileGenerator {
             t = regexReplace("([a-z])([A-Z])", in: t, with: "$1 $2")
             words.append(contentsOf: t.split(separator: " ").map(String.init).filter { !$0.isEmpty })
         }
-        let out = words.map { $0.capitalized }.joined(separator: " ")
-        return out.isEmpty ? local : out
+        let parts = words.map { $0.capitalized }
+        return parts.isEmpty ? local : parts.joined(separator: "\n")
+    }
+
+    /// 姓名拆分后的各行（兼容旧版以空格存储的资料）
+    static func nameParts(_ name: String) -> [String] {
+        name.components(separatedBy: .newlines)
+            .flatMap { $0.split(separator: " ").map(String.init) }
+            .filter { !$0.isEmpty }
     }
 
     // MARK: - 店铺名：邮箱前 8 位 + 随机 2 小写字母 + 随机 2 位数字
