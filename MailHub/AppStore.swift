@@ -18,6 +18,11 @@ final class AppStore: ObservableObject {
 
     init() {
         loadAccounts()
+        // 检测旧版导入的账号（有 refresh_token 但缺 client_id），需重新导入才能认证
+        let legacy = accounts.filter { !$0.oauthToken.isEmpty && $0.clientId.isEmpty }
+        if !legacy.isEmpty {
+            appendLog("⚠ \(legacy.count) 个旧账号缺少 client_id，请从 TXT/XLSX 重新导入以更新")
+        }
     }
 
     // MARK: - 账号持久化
@@ -58,19 +63,40 @@ final class AppStore: ObservableObject {
         saveAccounts()
     }
 
-    /// 批量导入：自动跳过与现有账号重复的邮箱，返回实际导入数量
+    /// 批量导入：新账号追加，重复账号更新凭据（client_id / refresh_token / 主机）
+    /// 返回真正新增的数量；更新不计入新增但会持久化。
     func addAccounts(_ newAccounts: [MailAccount]) -> Int {
-        var existing = Set(accounts.map { $0.email.lowercased() })
+        var indexByEmail: [String: Int] = [:]
+        for (i, a) in accounts.enumerated() { indexByEmail[a.email.lowercased()] = i }
         var added = 0
+        var updated = 0
+
         for account in newAccounts {
             let key = account.email.lowercased()
-            guard !key.isEmpty, !existing.contains(key) else { continue }
-            existing.insert(key)
-            accounts.append(account)
-            added += 1
+            guard !key.isEmpty else { continue }
+            if let index = indexByEmail[key] {
+                // 已存在：更新凭据字段（修复旧账号缺 client_id 的问题）
+                var existing = accounts[index]
+                var changed = false
+                if existing.clientId != account.clientId && !account.clientId.isEmpty {
+                    existing.clientId = account.clientId; changed = true
+                }
+                if existing.oauthToken != account.oauthToken && !account.oauthToken.isEmpty {
+                    existing.oauthToken = account.oauthToken; changed = true
+                }
+                if existing.password != account.password && !account.password.isEmpty {
+                    existing.password = account.password; changed = true
+                }
+                if existing.host != account.host { existing.host = account.host; changed = true }
+                if changed { accounts[index] = existing; updated += 1 }
+            } else {
+                indexByEmail[key] = accounts.count
+                accounts.append(account)
+                added += 1
+            }
         }
-        if added > 0 { saveAccounts() }
-        appendLog("导入完成：新增 \(added) 个，跳过重复 \(newAccounts.count - added) 个")
+        if added > 0 || updated > 0 { saveAccounts() }
+        appendLog("导入完成：新增 \(added) 个，更新 \(updated) 个")
         return added
     }
 
@@ -89,6 +115,31 @@ final class AppStore: ObservableObject {
         saveSecretMap(tokens, for: "tokens")
         accounts.removeAll { $0.id == account.id }
         saveAccounts()
+    }
+
+    /// 建立已认证的 IMAP 客户端：有 refresh_token 时先换 access_token 再 XOAUTH2
+    private func makeAuthenticatedClient(for account: MailAccount) async throws -> IMAPClient {
+        let client = IMAPClient(host: account.host, port: UInt16(account.port))
+        try await client.connect()
+        do {
+            if !account.oauthToken.isEmpty {
+                // 有 refresh_token：先换取短期 access_token
+                var accessToken = account.oauthToken
+                if !account.clientId.isEmpty {
+                    accessToken = try await TokenRefresher.accessToken(
+                        clientId: account.clientId,
+                        refreshToken: account.oauthToken
+                    )
+                }
+                try await client.loginOAuth2(user: account.email, token: accessToken)
+            } else {
+                try await client.login(user: account.email, password: account.password)
+            }
+        } catch {
+            try? await client.logout()
+            throw error
+        }
+        return client
     }
 
     // MARK: - 批量检测
@@ -118,13 +169,7 @@ final class AppStore: ObservableObject {
     private func checkAccount(_ account: MailAccount) async {
         await updateStatus(for: account.id, status: .connecting)
         do {
-            let client = IMAPClient(host: account.host, port: UInt16(account.port))
-            try await client.connect()
-            if !account.oauthToken.isEmpty {
-                try await client.loginOAuth2(user: account.email, token: account.oauthToken)
-            } else {
-                try await client.login(user: account.email, password: account.password)
-            }
+            let client = try await makeAuthenticatedClient(for: account)
             try? await client.logout()
             await updateStatus(for: account.id, status: .online)
             appendLog("✓ \(account.email) 连接成功\(account.oauthToken.isEmpty ? "" : " (OAuth2)")")
@@ -148,13 +193,7 @@ final class AppStore: ObservableObject {
         defer { Task { await MainActor.run { parsingCodes.remove(account.id) } } }
 
         do {
-            let client = IMAPClient(host: account.host, port: UInt16(account.port))
-            try await client.connect()
-            if !account.oauthToken.isEmpty {
-                try await client.loginOAuth2(user: account.email, token: account.oauthToken)
-            } else {
-                try await client.login(user: account.email, password: account.password)
-            }
+            let client = try await makeAuthenticatedClient(for: account)
             try await client.select()
             // 先拿最近 15 封的正文，按时间倒序找验证码
             let mails = try await client.fetchBodies(limit: 15)
@@ -194,13 +233,7 @@ final class AppStore: ObservableObject {
         var collected: [MailMessage] = []
         for account in accounts where account.status == .online {
             do {
-                let client = IMAPClient(host: account.host, port: UInt16(account.port))
-                try await client.connect()
-                if !account.oauthToken.isEmpty {
-                    try await client.loginOAuth2(user: account.email, token: account.oauthToken)
-                } else {
-                    try await client.login(user: account.email, password: account.password)
-                }
+                let client = try await makeAuthenticatedClient(for: account)
                 try await client.select()
                 let headers = try await client.fetchHeaders(limit: 50)
                 try? await client.logout()
