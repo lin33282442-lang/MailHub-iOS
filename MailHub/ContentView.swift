@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var store: AppStore
@@ -20,6 +21,8 @@ struct ContentView: View {
 struct AccountsView: View {
     @EnvironmentObject var store: AppStore
     @State private var showingAdd = false
+    @State private var showingImporter = false
+    @State private var importResult: ImportResult?
 
     var body: some View {
         NavigationStack {
@@ -32,6 +35,9 @@ struct AccountsView: View {
                     }
                     Button { showingAdd = true } label: {
                         Label("添加邮箱账号", systemImage: "plus.circle.fill")
+                    }
+                    Button { showingImporter = true } label: {
+                        Label("从 TXT 文件导入账号", systemImage: "doc.text.fill")
                     }
                 }
                 Section("账号列表") {
@@ -47,6 +53,16 @@ struct AccountsView: View {
             .sheet(isPresented: $showingAdd) {
                 AddAccountView().environmentObject(store)
             }
+            .sheet(item: $importResult) { result in
+                ImportPreviewView(result: result).environmentObject(store)
+            }
+            .fileImporter(
+                isPresented: $showingImporter,
+                allowedContentTypes: [.plainText],
+                allowsMultipleSelection: false
+            ) { outcome in
+                handleImport(outcome)
+            }
             .overlay {
                 if store.accounts.isEmpty {
                     VStack(spacing: 8) {
@@ -54,12 +70,100 @@ struct AccountsView: View {
                             .font(.system(size: 40))
                             .foregroundStyle(.secondary)
                         Text("还没有账号").font(.headline)
-                        Text("点上方「添加邮箱账号」开始")
+                        Text("点上方「添加邮箱账号」或「从 TXT 文件导入」开始")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                     }
                 }
             }
+        }
+    }
+
+    private func handleImport(_ outcome: Result<[URL], Error>) {
+        switch outcome {
+        case .failure(let error):
+            store.log("TXT 选择失败: \(error.localizedDescription)")
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let secured = url.startAccessingSecurityScopedResource()
+            defer { if secured { url.stopAccessingSecurityScopedResource() } }
+            guard let text = readText(from: url) else {
+                store.log("TXT 读取失败: 无法解码文件内容")
+                return
+            }
+            let result = AccountImporter.parse(text)
+            if result.accounts.isEmpty {
+                store.log("TXT 未识别到账号：共 \(result.totalLines) 行，跳过 \(result.skipped) 行")
+            }
+            importResult = result
+        }
+    }
+
+    /// 优先 UTF-8，失败则尝试 GB18030（兼容中文 Windows 生成的 GBK 文本）
+    private func readText(from url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        if let text = String(data: data, encoding: .utf8) { return text }
+        // GB18030 / GBK（中文 Windows 文本常见编码）
+        for encoding in [String.Encoding(rawValue: 0x80000632),
+                         String.Encoding(rawValue: 0x80000421)] {
+            if let text = String(data: data, encoding: encoding) { return text }
+        }
+        return nil
+    }
+}
+
+struct ImportPreviewView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    let result: ImportResult
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("识别结果") {
+                    HStack {
+                        Text("识别到账号")
+                        Spacer()
+                        Text("\(result.accounts.count) 个").foregroundStyle(.green)
+                    }
+                    HStack {
+                        Text("跳过无效行")
+                        Spacer()
+                        Text("\(result.skipped) 行").foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text("重复账号")
+                        Spacer()
+                        Text("\(result.duplicates) 个").foregroundStyle(.orange)
+                    }
+                }
+                Section("账号列表（密码已隐藏）") {
+                    ForEach(result.accounts) { account in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(account.email)
+                                .font(.system(size: 14, weight: .medium))
+                            Text("\(account.protocolType.rawValue) · \(account.host):\(account.port)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+                Section {
+                    Button {
+                        let added = store.addAccounts(result.accounts)
+                        if added == 0 { store.log("TXT 导入：账号均已存在，未新增") }
+                        dismiss()
+                    } label: {
+                        Label("确认导入 \(result.accounts.count) 个账号", systemImage: "checkmark.circle.fill")
+                    }
+                    .disabled(result.accounts.isEmpty)
+                    Button("取消") { dismiss() }
+                }
+            }
+            .navigationTitle("TXT 导入预览")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }
