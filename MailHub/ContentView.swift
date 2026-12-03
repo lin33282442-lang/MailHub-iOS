@@ -49,11 +49,15 @@ struct AccountsView: View {
             }
             .overlay {
                 if store.accounts.isEmpty {
-                    ContentUnavailableView(
-                        "还没有账号",
-                        systemImage: "envelope.badge",
-                        description: Text("点上方「添加邮箱账号」开始")
-                    )
+                    VStack(spacing: 8) {
+                        Image(systemName: "envelope.badge")
+                            .font(.system(size: 40))
+                            .foregroundStyle(.secondary)
+                        Text("还没有账号").font(.headline)
+                        Text("点上方「添加邮箱账号」开始")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -219,11 +223,15 @@ struct MailsView: View {
             .searchable(text: $searchText, prompt: "关键词 / 发件人 / 账号")
             .overlay {
                 if store.messages.isEmpty && !store.isSyncing {
-                    ContentUnavailableView(
-                        "暂无邮件",
-                        systemImage: "tray",
-                        description: Text("先在账号页检测连接，再点同步拉取")
-                    )
+                    VStack(spacing: 8) {
+                        Image(systemName: "tray")
+                            .font(.system(size: 40))
+                            .foregroundStyle(.secondary)
+                        Text("暂无邮件").font(.headline)
+                        Text("先在账号页检测连接，再点同步拉取")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
