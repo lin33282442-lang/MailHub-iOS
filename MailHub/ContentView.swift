@@ -38,6 +38,25 @@ struct AccountsView: View {
                     Button { showingImporter = true } label: {
                         Label("从 TXT / XLSX 导入账号", systemImage: "doc.text.fill")
                     }
+                    Button {
+                        Task {
+                            await withTaskGroup(of: Void.self) { group in
+                                var iterator = store.accounts.makeIterator()
+                                var active = 0
+                                func fill() {
+                                    while active < 5, let next = iterator.next() {
+                                        group.addTask { await store.parseCode(for: next) }
+                                        active += 1
+                                    }
+                                }
+                                fill()
+                                while await group.next() != nil { active -= 1; fill() }
+                            }
+                        }
+                    } label: {
+                        Label("批量解析全部验证码", systemImage: "wand.and.rays")
+                    }
+                    .disabled(store.accounts.isEmpty)
                 }
                 Section("账号列表") {
                     ForEach(store.accounts) { account in
@@ -48,7 +67,7 @@ struct AccountsView: View {
                     }
                 }
             }
-            .navigationTitle("账号管理")
+            .navigationTitle("验证码提取")
             .sheet(isPresented: $showingAdd) {
                 AddAccountView().environmentObject(store)
             }
@@ -74,8 +93,8 @@ struct AccountsView: View {
                         Image(systemName: "envelope.badge")
                             .font(.system(size: 40))
                             .foregroundStyle(.secondary)
-                        Text("还没有账号").font(.headline)
-                        Text("点「添加邮箱账号」或「从 TXT / XLSX 导入」开始")
+                        Text("还没有邮箱").font(.headline)
+                        Text("点上方「从 TXT / XLSX 导入账号」批量添加，再点邮箱的「解析」提取验证码")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -173,19 +192,74 @@ struct ImportPreviewView: View {
 }
 
 struct AccountRow: View {
+    @EnvironmentObject var store: AppStore
     let account: MailAccount
 
+    private var result: CodeResult? { store.codeResults[account.id] }
+    private var isParsing: Bool { store.parsingCodes.contains(account.id) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(account.email)
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
                 statusBadge
             }
-            Text("\(account.protocolType.rawValue) · \(account.host):\(account.port)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("\(account.protocolType.rawValue) · \(account.host):\(account.port)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    Task { await store.parseCode(for: account) }
+                } label: {
+                    if isParsing {
+                        ProgressView().scaleEffect(0.7)
+                    } else {
+                        Label("解析", systemImage: "wand.and.stars")
+                            .font(.caption)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isParsing)
+            }
+
+            // 验证码结果卡片：点击整块复制
+            if let result = result {
+                Button {
+                    UIPasteboard.general.string = result.code
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: result.code == "未找到" || result.code == "失败"
+                              ? "exclamationmark.triangle" : "number")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(result.code == "未找到" || result.code == "失败"
+                                 ? result.code : "验证码：\(result.code)")
+                                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            if !result.subject.isEmpty {
+                                Text(result.subject)
+                                    .font(.caption2)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                        if result.code != "未找到" && result.code != "失败" {
+                            Label("复制", systemImage: "doc.on.doc")
+                                .font(.caption2)
+                        }
+                    }
+                    .padding(8)
+                    .background(
+                        (result.code == "未找到" || result.code == "失败")
+                        ? Color.orange.opacity(0.12) : Color.green.opacity(0.12)
+                    )
+                    .cornerRadius(8)
+                }
+                .buttonStyle(.plain)
+            }
+
             if !account.remark.isEmpty {
                 Text(account.remark)
                     .font(.caption2)
