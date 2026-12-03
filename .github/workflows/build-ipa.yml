@@ -1,0 +1,67 @@
+name: Build MailHub IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    # 参考 RemoteCast 实测：ARM64 池容量紧张易被取消，Intel runner 更稳定
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      - name: Install build tools
+        run: |
+          brew install xcodegen ldid
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build unsigned archive
+        run: |
+          xcodebuild \
+            -project MailHub.xcodeproj \
+            -scheme MailHub \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/MailHub.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean archive
+
+      - name: Package IPA with ldid
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/MailHub.xcarchive/Products/Applications/MailHub.app"
+          if [ ! -d "$APP" ]; then
+            echo "找不到归档产物: $APP"
+            exit 1
+          fi
+
+          STAGE="$RUNNER_TEMP/ipa/Payload"
+          mkdir -p "$STAGE"
+          cp -R "$APP" "$STAGE/MailHub.app"
+
+          # ad-hoc 签名（替代开发者账号签名），TrollStore 可直接安装
+          ldid -S "$STAGE/MailHub.app/MailHub"
+
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry "$GITHUB_WORKSPACE/MailHub.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/MailHub.ipa"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MailHub-TrollStore
+          path: MailHub.ipa
+          if-no-files-found: error
+          retention-days: 30
