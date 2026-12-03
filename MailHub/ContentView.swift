@@ -137,12 +137,27 @@ struct ImportPreviewView: View {
                         Spacer()
                         Text("\(result.duplicates) 个").foregroundStyle(.orange)
                     }
+                    HStack {
+                        Text("含 OAuth 令牌")
+                        Spacer()
+                        Text("\(result.withToken) 个")
+                            .foregroundStyle(result.withToken > 0 ? .green : .secondary)
+                    }
                 }
                 Section("账号列表（密码已隐藏）") {
                     ForEach(result.accounts) { account in
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(account.email)
-                                .font(.system(size: 14, weight: .medium))
+                            HStack {
+                                Text(account.email)
+                                    .font(.system(size: 14, weight: .medium))
+                                if !account.oauthToken.isEmpty {
+                                    Text("OAuth2")
+                                        .font(.caption2)
+                                        .padding(.horizontal, 5)
+                                        .background(Color.green.opacity(0.15))
+                                        .cornerRadius(4)
+                                }
+                            }
                             Text("\(account.protocolType.rawValue) · \(account.host):\(account.port)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
