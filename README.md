@@ -1,0 +1,51 @@
+# MailHub（邮箱助手）
+
+对标心蓝邮箱批量登录查件管理助手的 iOS 版本。SwiftUI + Network.framework 实现，无第三方依赖，通过 GitHub Actions 云端编译出 IPA，用巨魔（TrollStore）安装到 iOS 16.0.2。
+
+## 功能
+
+- 多邮箱账号管理（IMAP/POP3 字段、密码存 Keychain）
+- 批量连通性检测（并发，状态标记）
+- 拉取 INBOX 邮件头（UID / 发件人 / 收件人 / 主题 / 日期 / 大小）
+- 关键词搜索、导出 CSV 清单
+- 运行日志
+
+## 编译（无需 Mac）
+
+1. 把本目录推送到你的 GitHub 仓库的 `main` 分支。
+2. 打开仓库 → Actions 标签 → 找到 **Build MailHub IPA** → 点 **Run workflow**。
+3. 等待约 3–6 分钟，运行完成后在 Artifacts 下载 `MailHub-IPA`（zip 包，内含 `MailHub.ipa`）。
+4. 解压得到 `MailHub.ipa`。
+
+> 每次 `git push` 到 main 也会自动触发编译。
+
+## 安装到 iOS 16.0.2（巨魔）
+
+前置：设备已安装 TrollStore（iOS 16.0.2 在支持区间内）。
+
+方式一（推荐）：
+1. 把 `MailHub.ipa` 通过 AirDrop / 数据线传到手机的「文件」App。
+2. 在文件 App 里长按 IPA → 分享 → 选择 **TrollStore**。
+3. TrollStore 会提示安装，确认后等待完成。
+4. 桌面出现「邮箱助手」图标，打开即可。
+
+方式二（URL Scheme，需把 IPA 传到可访问的网络地址）：
+```
+apple-magnifier://install?url=https://你的地址/MailHub.ipa
+```
+
+## 使用
+
+1. 打开 App → 账号页 → 右上角 `+` 添加邮箱。
+   - IMAP 常用主机：163 为 `imap.163.com`、QQ 为 `imap.qq.com`、Gmail 为 `imap.gmail.com`。
+   - 密码填**授权码**（多数邮箱需在网页设置里开启 IMAP 并生成授权码）。
+2. 点左上角「检测」批量验证账号连通性。
+3. 切到邮件页，点右上角同步按钮拉取最近 50 封。
+4. 设置页可导出 CSV、查看日志。
+
+## 注意事项
+
+- 仅用于管理你自己拥有或已获授权的邮箱账号。
+- 遵守邮箱服务商的速率限制与服务条款；不要用于无差别群发或垃圾邮件。
+- 密码通过 Keychain 存储，不写入普通文件。
+- POP3 字段已预留，当前收发逻辑基于 IMAP。
