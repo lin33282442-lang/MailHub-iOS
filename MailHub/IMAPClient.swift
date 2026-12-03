@@ -13,12 +13,28 @@ private final class Flag {
     }
 }
 
-enum IMAPError: Error {
+enum IMAPError: LocalizedError {
     case notConnected
     case timeout
     case authFailed(String)
     case commandFailed(String)
     case disconnected
+
+    var errorDescription: String? {
+        switch self {
+        case .notConnected: return "未连接服务器"
+        case .timeout: return "连接超时"
+        case .authFailed(let detail): return "认证失败: \(clean(detail))"
+        case .commandFailed(let detail): return "命令失败: \(clean(detail))"
+        case .disconnected: return "连接已断开"
+        }
+    }
+
+    /// 截取服务器响应里的关键片段，避免整段 base64 刷屏
+    private func clean(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.prefix(180))
+    }
 }
 
 /// 基于 Network.framework 的轻量 IMAP 客户端。
