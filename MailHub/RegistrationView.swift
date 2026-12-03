@@ -2,21 +2,14 @@ import SwiftUI
 import UIKit
 
 /// 注册资料「翻页」视图：一次显示一个店铺，左右滑动或点上一页/下一页翻页。
-/// 翻到任一页会立即收取双码；之后每 5 秒在后台自动补收一次，
-/// 邮箱码与手机码都出码后自动停止轮询。
+/// 验证码不自动收，完全手动：点「取邮箱码」/「取手机码」按钮各取一次。
 struct RegistrationView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.scenePhase) private var scenePhase
 
     @State private var page = 0
     @State private var forward = true
     @State private var showingPicker = false
     @State private var showingSettings = false
-    @State private var autoFetch = true
-    @State private var pollNonce = 0
-    @State private var pollMessage = "等待资料"
-    @State private var wasInBackground = false
-    @State private var bgTask: UIBackgroundTaskIdentifier = .invalid
     @State private var searchText = ""
     @State private var searchOpen = false
     @FocusState private var searchFocused: Bool
@@ -24,11 +17,6 @@ struct RegistrationView: View {
     private var currentProfile: RegistrationProfile? {
         guard !store.profiles.isEmpty, page >= 0, page < store.profiles.count else { return nil }
         return store.profiles[page]
-    }
-
-    /// 换页 / 开关 / 手动重来 / 回到前台 都会重启轮询任务；取到码不会重启（id 不变）
-    private var pollKey: String {
-        "\(currentProfile?.id.uuidString ?? "none")-\(autoFetch ? 1 : 0)-\(pollNonce)"
     }
 
     var body: some View {
@@ -42,7 +30,7 @@ struct RegistrationView: View {
                 statusBar
                 pageArea
                 bottomBar
-                Text("左右滑动也可翻页 · 翻页即自动收双码 · 每 5 秒轮询，出码自动停止")
+                Text("左右滑动也可翻页 · 验证码手动点「取邮箱码」/「取手机码」获取")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
@@ -68,14 +56,8 @@ struct RegistrationView: View {
             .sheet(item: $store.pendingImport) { result in
                 ImportPreviewView(result: result).environmentObject(store)
             }
-            .task(id: pollKey) {
-                await runPolling(for: currentProfile?.id, enabled: autoFetch)
-            }
             .onChange(of: store.profiles.count) { _ in
                 if page >= store.profiles.count { page = max(0, store.profiles.count - 1) }
-            }
-            .onChange(of: scenePhase) { phase in
-                handleScene(phase)
             }
         }
     }
@@ -102,15 +84,18 @@ struct RegistrationView: View {
                 Button {
                     store.buildProfiles()
                     page = 0
-                    pollNonce += 1
                 } label: {
                     Label("重新生成店铺资料", systemImage: "arrow.clockwise")
                 }
                 Button {
-                    if let p = currentProfile { store.resetCodes(for: p.id) }
-                    pollNonce += 1
+                    if let p = currentProfile {
+                        Task {
+                            await store.fetchMailCode(for: p.id)
+                            await store.fetchPhoneCode(for: p.id)
+                        }
+                    }
                 } label: {
-                    Label("立即重收本页双码", systemImage: "arrow.triangle.2.circlepath")
+                    Label("收取本页双码（各一次）", systemImage: "arrow.triangle.2.circlepath")
                 }
                 Divider()
                 Button {
@@ -262,7 +247,7 @@ struct RegistrationView: View {
         searchFocused = false
     }
 
-    // MARK: - 页码与轮询状态
+    // MARK: - 页码
 
     private var statusBar: some View {
         HStack(spacing: 8) {
@@ -279,18 +264,6 @@ struct RegistrationView: View {
             Text("第 \(store.profiles.isEmpty ? 0 : page + 1) / \(store.profiles.count) 页")
                 .font(.caption2.weight(.semibold))
             Spacer(minLength: 4)
-            Circle()
-                .fill(autoFetch ? Color.green : Color.orange)
-                .frame(width: 6, height: 6)
-            Text(pollMessage)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Toggle("", isOn: $autoFetch)
-                .labelsHidden()
-                .scaleEffect(0.72)
-                .frame(width: 38)
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
@@ -365,7 +338,7 @@ struct RegistrationView: View {
             Button {
                 goNext()
             } label: {
-                Label("下一页 · 自动收双码", systemImage: "chevron.right")
+                Label("下一页", systemImage: "chevron.right")
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -390,67 +363,6 @@ struct RegistrationView: View {
         guard page > 0 else { return }
         forward = false
         page -= 1
-    }
-
-    // MARK: - 5 秒自动收码（双码齐全自动停止）
-
-    @MainActor
-    private func setPollMessage(_ text: String) {
-        pollMessage = text
-    }
-
-    private func runPolling(for id: UUID?, enabled: Bool) async {
-        guard enabled, let id = id else {
-            await setPollMessage(enabled ? "等待资料" : "自动收码已暂停")
-            return
-        }
-        var round = 0
-        while !Task.isCancelled {
-            if await store.bothCodesReady(for: id) {
-                await setPollMessage("✓ 双码齐全，已自动停止")
-                return
-            }
-            round += 1
-            await setPollMessage(round == 1
-                                 ? "正在收取双码…"
-                                 : "自动收码中 · 第 \(round) 次 / 5 秒")
-            await store.fetchMissingCodes(for: id)
-            if await store.bothCodesReady(for: id) {
-                await setPollMessage("✓ 双码齐全，已自动停止")
-                return
-            }
-            do {
-                try await Task.sleep(nanoseconds: 5_000_000_000)
-            } catch {
-                return   // 换页 / 关闭开关 / 页面消失时任务被取消
-            }
-        }
-    }
-
-    /// 切后台时申请一段后台执行时间，让轮询尽量继续；回到前台立即补收一次
-    private func handleScene(_ phase: ScenePhase) {
-        switch phase {
-        case .background:
-            wasInBackground = true
-            if bgTask != .invalid { return }
-            var identifier: UIBackgroundTaskIdentifier = .invalid
-            identifier = UIApplication.shared.beginBackgroundTask(withName: "MailHubAutoCode") {
-                UIApplication.shared.endBackgroundTask(identifier)
-            }
-            bgTask = identifier
-        case .active:
-            if bgTask != .invalid {
-                UIApplication.shared.endBackgroundTask(bgTask)
-                bgTask = .invalid
-            }
-            // 只有真正从后台返回才补收，避免首次启动时重复请求
-            if wasInBackground {
-                wasInBackground = false
-                pollNonce += 1
-            }
-        default:
-            break
-        }
     }
 }
 
@@ -569,10 +481,11 @@ private struct CopyableHeadline: View {
     }
 }
 
-// MARK: - 验证码单元：数字点一下就复制，右侧按钮单独提取
+// MARK: - 验证码单元：数字点一下就复制，下方是「取邮箱码 / 取手机码」按钮
 
 private struct CodeBox: View {
     let title: String
+    let action: String
     let code: String
     let loading: Bool
     let onFetch: () async -> Void
@@ -582,44 +495,50 @@ private struct CodeBox: View {
     private var display: String { code.isEmpty ? "未提取" : code }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.caption2).foregroundStyle(.secondary)
-                Button {
-                    guard isReal else { return }
-                    UIPasteboard.general.string = code
-                    flashed = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { flashed = false }
-                } label: {
-                    HStack(spacing: 4) {
-                        if loading {
-                            ProgressView().scaleEffect(0.6)
-                        } else {
-                            Text(display)
-                                .font(isReal
-                                      ? .system(size: 19, weight: .bold, design: .monospaced)
-                                      : .system(size: 11))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.6)
-                                .foregroundStyle(isReal ? .green : .secondary)
-                            if isReal {
-                                Image(systemName: flashed ? "checkmark.circle.fill" : "doc.on.doc")
-                                    .imageScale(.small)
-                                    .foregroundStyle(flashed ? .green : .blue)
-                            }
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
+            Button {
+                guard isReal else { return }
+                UIPasteboard.general.string = code
+                flashed = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { flashed = false }
+            } label: {
+                HStack(spacing: 4) {
+                    if loading {
+                        ProgressView().scaleEffect(0.55)
+                    } else {
+                        Text(display)
+                            .font(isReal
+                                  ? .system(size: 19, weight: .bold, design: .monospaced)
+                                  : .system(size: 11))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .foregroundStyle(isReal ? .green : .secondary)
+                        if isReal {
+                            Image(systemName: flashed ? "checkmark.circle.fill" : "doc.on.doc")
+                                .imageScale(.small)
+                                .foregroundStyle(flashed ? .green : .blue)
                         }
                     }
-                    .contentShape(Rectangle())
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .disabled(!isReal || loading)
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 2)
+            .buttonStyle(.plain)
+            .disabled(!isReal || loading)
+
             Button {
                 Task { await onFetch() }
             } label: {
-                Image(systemName: "arrow.clockwise")
-                    .imageScale(.small)
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 9, weight: .semibold))
+                    Text(action).font(.system(size: 10.5, weight: .medium))
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .controlSize(.mini)
@@ -668,12 +587,14 @@ private struct PageCard: View {
             HStack(alignment: .top, spacing: 8) {
                 CodeBox(
                     title: "邮箱验证码",
+                    action: "取邮箱码",
                     code: profile.mailCode,
                     loading: store.busyMailCodes.contains(profile.id),
                     onFetch: { await store.fetchMailCode(for: profile.id) }
                 )
                 CodeBox(
                     title: "手机验证码",
+                    action: "取手机码",
                     code: profile.phoneCode,
                     loading: store.busyPhoneCodes.contains(profile.id),
                     onFetch: { await store.fetchPhoneCode(for: profile.id) }

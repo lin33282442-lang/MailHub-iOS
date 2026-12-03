@@ -627,8 +627,10 @@ final class AppStore: ObservableObject {
             await updateCode(id, mail: code, phone: nil)
             appendLog("✓ \(profile.email) 邮箱码 \(code)")
         } catch {
-            await updateCode(id, mail: "失败", phone: nil)
-            appendLog("✗ \(profile.email) 邮箱码失败: \(error.localizedDescription)")
+            var isNoCode = false
+            if let e = error as? ProfileError, case .noCode = e { isNoCode = true }
+            await updateCode(id, mail: isNoCode ? "未收到" : "失败", phone: nil)
+            appendLog("✗ \(profile.email) 邮箱码: \(error.localizedDescription)")
         }
     }
 
@@ -686,9 +688,9 @@ final class AppStore: ObservableObject {
 
     // MARK: 翻页自动收码：补齐缺失的码，双码齐全后自动停止
 
-    /// 真实验证码（"失败 / 暂无短信 / 无链接 / 未提取" 都不算出码）
+    /// 真实验证码（"失败 / 未收到 / 暂无短信 / 无链接 / 未提取" 都不算出码）
     static func isRealCode(_ code: String) -> Bool {
-        !code.isEmpty && !["失败", "暂无短信", "无链接", "未提取"].contains(code)
+        !code.isEmpty && !["失败", "未收到", "暂无短信", "无链接", "未提取"].contains(code)
     }
 
     /// 这一页的邮箱码与手机码是否都拿到了
