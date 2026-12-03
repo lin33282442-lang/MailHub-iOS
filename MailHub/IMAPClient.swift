@@ -86,6 +86,17 @@ final class IMAPClient {
         }
     }
 
+    /// OAuth2 (XOAUTH2) 认证。Hotmail/Outlook/Gmail 必须用此方式。
+    func loginOAuth2(user: String, token: String) async throws {
+        // SASL XOAUTH2 初始响应格式：user=<email>\x01auth=Bearer <token>\x01\x01
+        let raw = "user=\(user)\u{01}auth=Bearer \(token)\u{01}\u{01}"
+        let encoded = Data(raw.utf8).base64EncodedString()
+        let response = try await run("AUTHENTICATE XOAUTH2 \(encoded)")
+        if response.contains(" NO ") || response.contains(" BAD ") {
+            throw IMAPError.authFailed(response)
+        }
+    }
+
     func select(_ mailbox: String = "INBOX") async throws {
         _ = try await run("SELECT \"\(escape(mailbox))\"")
     }
