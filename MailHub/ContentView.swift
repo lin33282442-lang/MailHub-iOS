@@ -471,6 +471,12 @@ struct SettingsView: View {
                     }
                 }
                 Section("运行日志") {
+                    Button {
+                        UIPasteboard.general.string = store.logText
+                    } label: {
+                        Label("复制运行日志", systemImage: "doc.on.doc")
+                    }
+                    .disabled(store.logText.isEmpty)
                     Text(store.logText.isEmpty ? "暂无日志" : store.logText)
                         .font(.system(size: 11, design: .monospaced))
                         .textSelection(.enabled)
