@@ -7,6 +7,8 @@ final class AppStore: ObservableObject {
     @Published var messages: [MailMessage] = []
     @Published var isSyncing = false
     @Published var logText = ""
+    /// 外部文件（文件 App 分享 / 文件选择器）待确认的导入结果
+    @Published var pendingImport: ImportResult?
 
     private let accountsKey = "mailhub.accounts.v1"
     private let service = "com.mailhub.credentials"
@@ -17,35 +19,33 @@ final class AppStore: ObservableObject {
 
     // MARK: - 账号持久化
 
+    /// 把全部密码/令牌打包成两个字典，一次写入 Keychain（3500 账号也不会卡）
     private func loadAccounts() {
         guard let data = UserDefaults.standard.data(forKey: accountsKey),
               let decoded = try? JSONDecoder().decode([MailAccount].self, from: data) else { return }
-        accounts = decoded
-        for account in accounts {
-            if let index = accounts.firstIndex(where: { $0.id == account.id }) {
-                if let password = readSecret(for: account.email) {
-                    accounts[index].password = password
-                }
-                if let token = readSecret(for: account.email + "#oauth") {
-                    accounts[index].oauthToken = token
-                }
-            }
+        let passwords = readSecretMap(for: "passwords")
+        let tokens = readSecretMap(for: "tokens")
+        accounts = decoded.map { account in
+            var a = account
+            if let pw = passwords[account.email] { a.password = pw }
+            if let token = tokens[account.email] { a.oauthToken = token }
+            return a
         }
     }
 
     private func saveAccounts() {
         var toStore = accounts
+        var passwordMap: [String: String] = [:]
+        var tokenMap: [String: String] = [:]
         for index in toStore.indices {
             let email = toStore[index].email
-            if !toStore[index].password.isEmpty {
-                saveSecret(toStore[index].password, for: email)
-            }
-            if !toStore[index].oauthToken.isEmpty {
-                saveSecret(toStore[index].oauthToken, for: email + "#oauth")
-            }
+            if !toStore[index].password.isEmpty { passwordMap[email] = toStore[index].password }
+            if !toStore[index].oauthToken.isEmpty { tokenMap[email] = toStore[index].oauthToken }
             toStore[index].password = ""
             toStore[index].oauthToken = ""
         }
+        saveSecretMap(passwordMap, for: "passwords")
+        saveSecretMap(tokenMap, for: "tokens")
         guard let data = try? JSONEncoder().encode(toStore) else { return }
         UserDefaults.standard.set(data, forKey: accountsKey)
     }
@@ -67,7 +67,7 @@ final class AppStore: ObservableObject {
             added += 1
         }
         if added > 0 { saveAccounts() }
-        appendLog("TXT 导入完成：新增 \(added) 个，跳过重复 \(newAccounts.count - added) 个")
+        appendLog("导入完成：新增 \(added) 个，跳过重复 \(newAccounts.count - added) 个")
         return added
     }
 
@@ -78,20 +78,36 @@ final class AppStore: ObservableObject {
     }
 
     func deleteAccount(_ account: MailAccount) {
-        deleteSecret(for: account.email)
-        deleteSecret(for: account.email + "#oauth")
+        var passwords = readSecretMap(for: "passwords")
+        var tokens = readSecretMap(for: "tokens")
+        passwords.removeValue(forKey: account.email)
+        tokens.removeValue(forKey: account.email)
+        saveSecretMap(passwords, for: "passwords")
+        saveSecretMap(tokens, for: "tokens")
         accounts.removeAll { $0.id == account.id }
         saveAccounts()
     }
 
     // MARK: - 批量检测
 
+    /// 受控并发检测：最多 8 个同时连接，避免 3500 账号时打爆网络/内存
     func checkAllAccounts() async {
+        let all = accounts
         await withTaskGroup(of: Void.self) { group in
-            for account in accounts {
-                group.addTask {
-                    await self.checkAccount(account)
+            var iterator = all.makeIterator()
+            var active = 0
+            let maxConcurrent = 8
+
+            func fill() {
+                while active < maxConcurrent, let next = iterator.next() {
+                    group.addTask { await self.checkAccount(next) }
+                    active += 1
                 }
+            }
+            fill()
+            while await group.next() != nil {
+                active -= 1
+                fill()
             }
         }
     }
@@ -191,6 +207,56 @@ final class AppStore: ObservableObject {
         appendLog(line)
     }
 
+    // MARK: - 文件导入（TXT / XLSX，支持安全作用域 URL）
+
+    /// 处理从文件 App 分享进来或从文件选择器选中的文件
+    func importFile(from url: URL) {
+        let secured = url.startAccessingSecurityScopedResource()
+        defer { if secured { url.stopAccessingSecurityScopedResource() } }
+
+        guard let data = try? Data(contentsOf: url) else {
+            log("文件读取失败: \(url.lastPathComponent)")
+            return
+        }
+
+        let ext = url.pathExtension.lowercased()
+        let result: ImportResult
+        if ext == "xlsx" {
+            result = XLSXImporter.parse(data)
+            log("解析 xlsx: \(url.lastPathComponent)")
+        } else {
+            guard let text = decodeText(data) else {
+                log("文本解码失败（仅支持 UTF-8 / GBK 的 TXT 或 xlsx）")
+                return
+            }
+            result = AccountImporter.parse(text)
+            log("解析 TXT: \(url.lastPathComponent)")
+        }
+
+        if result.accounts.isEmpty {
+            log("未识别到账号: \(result.totalLines) 行，跳过 \(result.skipped) 行")
+        }
+        pendingImport = result
+    }
+
+    /// 优先 UTF-8，回退 GB18030/GBK
+    private func decodeText(_ data: Data) -> String? {
+        if let text = String(data: data, encoding: .utf8) { return text }
+        for encoding in [String.Encoding(rawValue: 0x80000632),
+                         String.Encoding(rawValue: 0x80000421)] {
+            if let text = String(data: data, encoding: encoding) { return text }
+        }
+        return nil
+    }
+
+    /// 确认导入预览里的账号
+    func commitPendingImport() -> Int {
+        guard let result = pendingImport else { return 0 }
+        let added = addAccounts(result.accounts)
+        pendingImport = nil
+        return added
+    }
+
     private func appendLog(_ line: String) {
         let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         Task { @MainActor in
@@ -198,10 +264,10 @@ final class AppStore: ObservableObject {
         }
     }
 
-    // MARK: - Keychain（密码与 OAuth 令牌均加密存储）
+    // MARK: - Keychain（整包存储，密码与令牌分离）
 
-    private func saveSecret(_ value: String, for key: String) {
-        guard let data = value.data(using: .utf8) else { return }
+    private func saveSecretMap(_ map: [String: String], for key: String) {
+        guard let data = try? JSONEncoder().encode(map) else { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -215,7 +281,7 @@ final class AppStore: ObservableObject {
         SecItemAdd(attributes as CFDictionary, nil)
     }
 
-    private func readSecret(for key: String) -> String? {
+    private func readSecretMap(for key: String) -> [String: String] {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -225,16 +291,10 @@ final class AppStore: ObservableObject {
         ]
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    private func deleteSecret(for key: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: key
-        ]
-        SecItemDelete(query as CFDictionary)
+              let data = item as? Data,
+              let map = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        return map
     }
 }
