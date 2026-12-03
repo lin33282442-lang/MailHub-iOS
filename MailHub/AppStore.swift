@@ -711,6 +711,15 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// 手动「立即重收」：清掉本页两个码，让轮询从头重新收取
+    /// 注意：由 SwiftUI 按钮同步调用，不能标 @MainActor（与 buildProfiles 同理）
+    func resetCodes(for id: UUID) {
+        guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
+        profiles[i].mailCode = ""
+        profiles[i].phoneCode = ""
+        saveProfiles()
+    }
+
     // MARK: - 日志
 
     func log(_ line: String) {

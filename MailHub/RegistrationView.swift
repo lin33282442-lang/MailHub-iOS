@@ -15,6 +15,7 @@ struct RegistrationView: View {
     @State private var autoFetch = true
     @State private var pollNonce = 0
     @State private var pollMessage = "等待资料"
+    @State private var wasInBackground = false
     @State private var bgTask: UIBackgroundTaskIdentifier = .invalid
 
     private var currentProfile: RegistrationProfile? {
@@ -99,6 +100,7 @@ struct RegistrationView: View {
                     Label("重新生成店铺资料", systemImage: "arrow.clockwise")
                 }
                 Button {
+                    if let p = currentProfile { store.resetCodes(for: p.id) }
                     pollNonce += 1
                 } label: {
                     Label("立即重收本页双码", systemImage: "arrow.triangle.2.circlepath")
@@ -305,6 +307,7 @@ struct RegistrationView: View {
     private func handleScene(_ phase: ScenePhase) {
         switch phase {
         case .background:
+            wasInBackground = true
             if bgTask != .invalid { return }
             var identifier: UIBackgroundTaskIdentifier = .invalid
             identifier = UIApplication.shared.beginBackgroundTask(withName: "MailHubAutoCode") {
@@ -316,7 +319,11 @@ struct RegistrationView: View {
                 UIApplication.shared.endBackgroundTask(bgTask)
                 bgTask = .invalid
             }
-            pollNonce += 1
+            // 只有真正从后台返回才补收，避免首次启动时重复请求
+            if wasInBackground {
+                wasInBackground = false
+                pollNonce += 1
+            }
         default:
             break
         }
