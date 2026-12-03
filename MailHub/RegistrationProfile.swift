@@ -32,8 +32,15 @@ enum ProfileGenerator {
 
     // MARK: - 姓名：在邮箱前缀的每个大写字母处分割，段与段之间换行（"加空行"）
     // BuenaSzczurek089@hotmail.com -> "Buena\nSzczurek"
+    // 全小写前缀（loducabran6206@hotmail.com）没有大写切分点，按 6:4 拆成两段 -> "Loduca\nBran"
 
     static func nameFromEmail(_ email: String) -> String {
+        let parts = namePartsFromEmail(email)
+        return parts.isEmpty ? email : parts.joined(separator: "\n")
+    }
+
+    /// 邮箱前缀 → 姓名各段
+    static func namePartsFromEmail(_ email: String) -> [String] {
         var local = email.split(separator: "@", maxSplits: 1).first.map(String.init) ?? email
         local = regexReplace(#"\d+$"#, in: local, with: "")
 
@@ -45,15 +52,34 @@ enum ProfileGenerator {
             t = regexReplace("([a-z])([A-Z])", in: t, with: "$1 $2")
             words.append(contentsOf: t.split(separator: " ").map(String.init).filter { !$0.isEmpty })
         }
-        let parts = words.map { $0.capitalized }
-        return parts.isEmpty ? local : parts.joined(separator: "\n")
+        var parts = words.map { $0.capitalized }
+        if parts.count == 1, let only = parts.first {
+            parts = splitSingleToken(only)
+        }
+        if parts.isEmpty {
+            return local.isEmpty ? [] : [local.capitalized]
+        }
+        return parts
     }
 
-    /// 姓名拆分后的各行（兼容旧版以空格存储的资料）
+    /// 只有一个词时的兜底：全字母、长度够，就按 6:4 拆成「名 / 姓」两段
+    static func splitSingleToken(_ token: String) -> [String] {
+        let chars = Array(token)
+        guard chars.count >= 7, chars.count <= 24,
+              chars.allSatisfy({ $0.isASCII && $0.isLetter }) else { return [token] }
+        var cut = Int((Double(chars.count) * 0.6).rounded())
+        cut = min(max(cut, 4), chars.count - 4)
+        guard cut > 0, cut < chars.count else { return [token] }
+        return [String(chars[0..<cut]).capitalized, String(chars[cut...]).capitalized]
+    }
+
+    /// 姓名拆分后的各行（兼容旧版以空格存储的资料；单词姓名自动拆两段）
     static func nameParts(_ name: String) -> [String] {
-        name.components(separatedBy: .newlines)
+        let raw = name.components(separatedBy: .newlines)
             .flatMap { $0.split(separator: " ").map(String.init) }
             .filter { !$0.isEmpty }
+        if raw.count == 1, let only = raw.first { return splitSingleToken(only) }
+        return raw
     }
 
     // MARK: - 店铺名：邮箱前 8 位 + 随机 2 小写字母 + 随机 2 位数字

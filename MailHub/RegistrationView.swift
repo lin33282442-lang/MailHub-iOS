@@ -17,6 +17,9 @@ struct RegistrationView: View {
     @State private var pollMessage = "等待资料"
     @State private var wasInBackground = false
     @State private var bgTask: UIBackgroundTaskIdentifier = .invalid
+    @State private var searchText = ""
+    @State private var searchOpen = false
+    @FocusState private var searchFocused: Bool
 
     private var currentProfile: RegistrationProfile? {
         guard !store.profiles.isEmpty, page >= 0, page < store.profiles.count else { return nil }
@@ -32,6 +35,10 @@ struct RegistrationView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 toolbar
+                searchBar
+                if searchOpen && !searchText.isEmpty {
+                    searchResults
+                }
                 statusBar
                 pageArea
                 bottomBar
@@ -142,6 +149,119 @@ struct RegistrationView: View {
         .padding(.vertical, 8)
     }
 
+    // MARK: - 搜索店铺
+
+    private var searchBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField("搜索店铺：姓名 / 邮箱 / 店名 / 电话 / 邮编 / 编号", text: $searchText)
+                .font(.caption)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .onSubmit { searchOpen = true }
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                    searchOpen = false
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .cornerRadius(9)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
+        .onChange(of: searchText) { _ in searchOpen = true }
+    }
+
+    private var matches: [RegistrationProfile] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        let bare = q.hasPrefix("#") ? String(q.dropFirst()) : q
+        return store.profiles.filter { p in
+            if p.name.localizedCaseInsensitiveContains(q) { return true }
+            if p.storeName.localizedCaseInsensitiveContains(q) { return true }
+            if p.email.localizedCaseInsensitiveContains(q) { return true }
+            if p.zip.contains(bare) { return true }
+            if p.phone.contains(bare) { return true }
+            if String(p.index) == bare { return true }
+            return false
+        }
+    }
+
+    private var searchResults: some View {
+        let list = matches
+        return VStack(alignment: .leading, spacing: 0) {
+            if list.isEmpty {
+                Text("没有匹配的店铺")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(list.prefix(60)) { p in
+                            Button {
+                                jump(to: p)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text("#\(p.index)")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 34, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(ProfileGenerator.nameParts(p.name).joined(separator: " "))
+                                            .font(.caption.weight(.medium))
+                                            .lineLimit(1)
+                                        Text(p.email)
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
+                                    Spacer(minLength: 2)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Divider().padding(.leading, 12)
+                        }
+                    }
+                }
+                .frame(maxHeight: 180)
+            }
+        }
+        .padding(.vertical, 2)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .cornerRadius(10)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
+    }
+
+    private func jump(to p: RegistrationProfile) {
+        guard let idx = store.profiles.firstIndex(where: { $0.id == p.id }) else { return }
+        forward = idx >= page
+        page = idx
+        searchOpen = false
+        searchFocused = false
+    }
+
     // MARK: - 页码与轮询状态
 
     private var statusBar: some View {
@@ -179,18 +299,22 @@ struct RegistrationView: View {
     // MARK: - 翻页区
 
     private var pageArea: some View {
-        ZStack {
-            if let profile = currentProfile {
-                PageCard(profile: profile)
-                    .id(profile.id)
-                    .transition(.asymmetric(
-                        insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-                        removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)))
-            } else {
-                emptyCard
+        GeometryReader { geo in
+            ZStack {
+                if let profile = currentProfile {
+                    PageCard(profile: profile)
+                        .id(profile.id)
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+                            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)))
+                } else {
+                    emptyCard
+                        .frame(width: geo.size.width, height: geo.size.height)
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
         .animation(.spring(response: 0.33, dampingFraction: 0.86), value: page)
@@ -363,6 +487,7 @@ private struct CopyRow: View {
                     .imageScale(.small)
                     .foregroundStyle(flashed ? .green : .blue)
             }
+            .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -384,7 +509,7 @@ private struct NameRows: View {
                 ForEach(parts.indices, id: \.self) { idx in
                     CopyRow(label: idx == 0 ? "姓名" : "", value: parts[idx])
                     if idx < parts.count - 1 {
-                        Color.clear.frame(height: 9)   // 分割后的「空行」
+                        Color.clear.frame(height: 16)   // 分割后的「空行」
                     }
                 }
             }
@@ -392,10 +517,11 @@ private struct NameRows: View {
     }
 }
 
-// MARK: - 标题：点一下复制全名（空格连接）
+// MARK: - 标题：点一下复制（页码后面显示邮箱）
 
-private struct CopyableTitle: View {
+private struct CopyableHeadline: View {
     let text: String
+    var mono: Bool = false
     @State private var flashed = false
 
     var body: some View {
@@ -407,9 +533,12 @@ private struct CopyableTitle: View {
         } label: {
             HStack(spacing: 5) {
                 Text(text.isEmpty ? "—" : text)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(mono
+                          ? .system(size: 12.5, weight: .semibold, design: .monospaced)
+                          : .system(size: 16, weight: .semibold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.6)
+                    .truncationMode(.middle)
                 Image(systemName: flashed ? "checkmark.circle.fill" : "doc.on.doc")
                     .imageScale(.small)
                     .foregroundStyle(flashed ? .green : .blue)
@@ -489,18 +618,18 @@ private struct PageCard: View {
     @EnvironmentObject var store: AppStore
     let profile: RegistrationProfile
 
-    private var fullName: String {
-        ProfileGenerator.nameParts(profile.name).joined(separator: " ")
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Text("#\(profile.index)")
-                    .font(.caption2.weight(.semibold))
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .foregroundStyle(.secondary)
-                CopyableTitle(text: fullName)
-                Spacer()
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.12))
+                    .cornerRadius(5)
+                CopyableHeadline(text: profile.email, mono: true)
+                Spacer(minLength: 4)
                 if AppStore.isRealCode(profile.mailCode) {
                     Image(systemName: "envelope.badge.fill")
                         .imageScale(.small).foregroundStyle(.green)
@@ -513,7 +642,6 @@ private struct PageCard: View {
             Divider()
             NameRows(name: profile.name)
             CopyRow(label: "店铺名", value: profile.storeName)
-            CopyRow(label: "邮箱", value: profile.email, mono: true)
             CopyRow(label: "邮箱密码", value: store.password(for: profile.email))
             CopyRow(label: "邮编", value: profile.zip)
             CopyRow(label: "电话", value: profile.phone)
@@ -531,9 +659,10 @@ private struct PageCard: View {
                     onFetch: { await store.fetchPhoneCode(for: profile.id) }
                 )
             }
+            Spacer(minLength: 0)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .top)
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .cornerRadius(14)
         .overlay(
