@@ -6,6 +6,7 @@
 
 - 多邮箱账号管理（IMAP/POP3 字段、密码存 Keychain）
 - **验证码提取**（核心功能）：每个邮箱点「解析」，自动拉取最近邮件并提取验证码，点击结果卡片一键复制；也支持「批量解析全部验证码」
+- **双通道取信**：优先 IMAP 993（收件箱+垃圾箱），端口被网络封锁时自动切换 HTTPS 443（Microsoft Graph / Outlook REST），解决手机上常见的 `NWError 0` / `连接已断开`
 - 批量连通性检测（受控并发，状态标记）
 - 拉取 INBOX 邮件头（UID / 发件人 / 收件人 / 主题 / 日期 / 大小）
 - 关键词搜索、导出 CSV 清单
@@ -82,11 +83,19 @@ McnabbSolymani596@hotmail.com----lqnxuvz4125----9e5f94bc-e8a4-4e73-b8be-63364c29
 - 第 3 段：UUID 格式的 **client_id**（OAuth 应用 ID）
 - 第 4 段：**refresh_token**（`M.C508_BAY...` / `M.R3_BAY...` 开头，长期有效）
 - **认证流程**：先用 client_id + refresh_token 向微软端点换取短期 `access_token`，再用后者走 **XOAUTH2** 登录 IMAP。refresh_token 不能直接当 access_token 用（那样会认证失败）
-- 换 token 依次尝试 `login.microsoftonline.com/consumers/oauth2/v2.0/token`（带 IMAP scope）与 `login.live.com/oauth20_token.srf`（旧端点），成功后内存缓存 50 分钟
-- 若日志显示笼统的 `The operation couldn't be completed (Network...)`：请升级到新版本后看具体阶段——`换取 access_token 失败` 表示手机到微软令牌端点不通；`连接 IMAP 服务器失败` 表示到 `outlook.office365.com:993` 不通；两者通常换 Wi-Fi/蜂窝网络即可排除本地网络限制。
+- 换 token 采用**端点 × scope 双循环**（对齐 PC 端「注册表格生成工具」）：
+  - 端点：`consumers/oauth2/v2.0/token` → `common/oauth2/v2.0/token` → 旧 `login.live.com/oauth20_token.srf`
+  - scope：`IMAP.AccessAsUser.All offline_access` → `outlook.office.com/.default offline_access`；Web 通道另试 `graph.microsoft.com/Mail.Read`
+  - 成功后内存缓存 50 分钟
+- **refresh_token 轮换**：v2.0 端点每次刷新会返回新的 refresh_token，App 会自动写回 Keychain，避免第二次解析全部失效
+- **IMAP 主机双回退**：`outlook.office365.com` ↔ `imap-mail.outlook.com`
+- **双通道取信**（关键）：IMAP 993 连接失败或超时（20 秒）时，自动改用 HTTPS 443 的 Graph / Outlook REST 拉邮件。若日志出现 `改用 HTTPS 443 通道` 即表示已兜底成功；若两条通道都失败，错误会同时列出两端原因
+- 若日志出现 `NWError error 0` 或 `连接已断开`：说明 993 端口被当前网络（WiFi / 运营商 / 越狱网络配置）拦截，属网络层问题，不是账号或代码问题；App 会自动走 443 兜底
+- **收件箱 + 垃圾箱**都会扫描（验证码邮件常被投递到垃圾箱）；正文解码已修正 CRLF 换行与 `BODY.PEEK[]` 响应
+- **验证码规则**：先去页脚（版权/退订），再按中英关键词就近 0~20 字符取 4~8 位数字，支持 `1 2 3 4 5 6` 空格分隔写法，排除年份与全相同数字，兜底独立 6 位数字及 6~10 位字母数字混合码
 - 重新导入同一账号会**更新**其 client_id/refresh_token（旧版导入缺 client_id 的账号，重导一次即可修复）
 - 第三段若形如 `imap.xxx.com` 则作为自定义 IMAP 主机
-- 根据域名推断主机：hotmail/outlook/live → `outlook.office365.com:993`，QQ/163/Gmail/新浪/iCloud 等同理
+- 根据域名推断主机：hotmail/outlook/live → `imap-mail.outlook.com:993`（自动回退 `outlook.office365.com`），QQ/163/Gmail/新浪/iCloud 等同理
 
 **兼容格式**：`email:password`、`email,password`、`email;password`、`email|password`、`email password`、`email----password`
 
