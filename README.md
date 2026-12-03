@@ -51,24 +51,32 @@ apple-magnifier://install?url=https://你的地址/MailHub.ipa
 
 ### TXT 导入格式
 
-在账号页点「从 TXT 文件导入账号」，从「文件」App 选择 `.txt` 文件。每行一个账号，支持以下常见写法（混用也可）：
+在账号页点「从 TXT 文件导入账号」，从「文件」App 选择 `.txt` 文件。每行一个账号。
+
+**主格式（4 段，`----` 分隔）**：
 
 ```
-a@qq.com:授权码
-b@163.com----授权码
-c@gmail.com;授权码
-d@outlook.com|授权码
-e@foxmail.com 授权码
-f@sina.com----授权码----imap.sina.com.cn
+邮箱----密码----UUID----OAuth2令牌
 ```
 
-识别规则：
-- 自动提取邮箱地址，按 `: , ; | 空格 ----` 等分隔符拆分密码
-- 第三段若看起来像域名（如 `imap.sina.com.cn`），作为自定义 IMAP 主机
-- 根据邮箱域名自动推断主流服务商的 IMAP 主机（QQ / 163 / Gmail / Outlook / Yahoo / 新浪 / iCloud 等）
+真实样例：
+```
+McnabbSolymani596@hotmail.com----lqnxuvz4125----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C508_BAY.0.U.MsaArtifacts...
+```
+
+解析规则：
+- 第 1 段：邮箱地址；第 2 段：密码；第 3 段：UUID（自动忽略）；第 4 段：OAuth2 访问令牌
+- 有令牌的账号自动走 **XOAUTH2** 认证（Hotmail/Outlook/Gmail 已关闭密码登录，必须用令牌）
+- 第三段若形如 `imap.xxx.com` 则作为自定义 IMAP 主机
+- 根据域名推断主机：hotmail/outlook/live → `outlook.office365.com:993`，QQ/163/Gmail/新浪/iCloud 等同理
+
+**兼容格式**：`email:password`、`email,password`、`email;password`、`email|password`、`email password`、`email----password`
+
+其他规则：
 - 自动跳过空行、`#` / `//` 注释行、CSV 表头；按邮箱去重
-- 导入前弹出预览页，确认后才写入；已存在的账号不会重复添加
-- 文本编码：优先 UTF-8，自动回退 GB18030/GBK（兼容中文 Windows 生成的 TXT）
+- 导入前弹预览页（显示识别数量、OAuth 令牌数量），确认后才写入
+- 密码与令牌均存入 Keychain，不写入普通文件
+- 文本编码：优先 UTF-8，自动回退 GB18030/GBK
 
 ## 注意事项
 
