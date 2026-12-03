@@ -156,7 +156,7 @@ struct RegistrationView: View {
             Image(systemName: "magnifyingglass")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            TextField("搜索店铺：姓名 / 邮箱 / 店名 / 电话 / 邮编 / 编号", text: $searchText)
+            TextField("", text: $searchText)
                 .font(.caption)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -495,7 +495,7 @@ private struct CopyRow: View {
     }
 }
 
-// MARK: - 姓名：大写字母处分割、分行留白，但整块点击复制完整姓名
+// MARK: - 姓名：一行显示（各段空格连接），整块点击复制完整姓名
 
 private struct NameRows: View {
     let name: String
@@ -511,36 +511,23 @@ private struct NameRows: View {
             flashed = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { flashed = false }
         } label: {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(spacing: 8) {
                 Text("姓名")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .frame(width: 56, alignment: .leading)
-                    .padding(.top, 3)
 
-                VStack(alignment: .leading, spacing: 0) {
-                    if parts.isEmpty {
-                        Text("—")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(parts.indices, id: \.self) { idx in
-                            Text(parts[idx])
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(.primary)
-                            if idx < parts.count - 1 {
-                                Color.clear.frame(height: 16)   // 分割后的「空行」
-                            }
-                        }
-                    }
-                }
+                Text(joined.isEmpty ? "—" : joined)
+                    .font(.system(size: 15, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .foregroundStyle(joined.isEmpty ? .secondary : .primary)
 
                 Spacer(minLength: 4)
 
                 Image(systemName: flashed ? "checkmark.circle.fill" : "doc.on.doc")
                     .imageScale(.small)
                     .foregroundStyle(flashed ? .green : .blue)
-                    .padding(.top, 3)
             }
             .padding(.vertical, 4)
             .contentShape(Rectangle())
