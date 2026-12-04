@@ -12,6 +12,7 @@ struct RegistrationView: View {
     @State private var showingSettings = false
     @State private var searchText = ""
     @State private var searchOpen = false
+    @State private var proxyOpen = false
     @FocusState private var searchFocused: Bool
 
     private var currentProfile: RegistrationProfile? {
@@ -23,6 +24,7 @@ struct RegistrationView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 toolbar
+                proxyPanel
                 searchBar
                 if searchOpen && !searchText.isEmpty {
                     searchResults
@@ -140,19 +142,6 @@ struct RegistrationView: View {
             }
             .controlSize(.small)
 
-            Button {
-                Task { await store.refreshIP() }
-            } label: {
-                if store.refreshingIP {
-                    ProgressView().scaleEffect(0.6).frame(width: 26)
-                } else {
-                    Label("换IP", systemImage: "network").font(.caption)
-                }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(store.refreshingIP)
-
             Spacer(minLength: 4)
             Text("\(store.profiles.count) 店铺")
                 .font(.caption2)
@@ -160,6 +149,91 @@ struct RegistrationView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+    }
+
+    // MARK: - 代理 / IP 面板（常驻首页，随时改随时刷）
+
+    private var proxyPanel: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "network")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                Text(proxyOpen ? "代理信息 / 刷新链接" : store.proxyInfo)
+                    .font(.system(size: 11, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(.secondary)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    Task { await store.refreshIP() }
+                } label: {
+                    HStack(spacing: 3) {
+                        if store.refreshingIP {
+                            ProgressView().scaleEffect(0.5).frame(width: 12, height: 12)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        Text(store.refreshingIP ? "刷新中" : "刷新3次")
+                            .font(.system(size: 10, weight: .medium))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(store.refreshingIP)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { proxyOpen.toggle() }
+                } label: {
+                    Image(systemName: proxyOpen ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if proxyOpen {
+                VStack(alignment: .leading, spacing: 5) {
+                    TextField("代理信息：host:端口:用户名:密码", text: $store.proxyInfo)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(Color(uiColor: .tertiarySystemGroupedBackground))
+                        .cornerRadius(6)
+
+                    TextField("IP 刷新链接", text: $store.refreshURL)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(Color(uiColor: .tertiarySystemGroupedBackground))
+                        .cornerRadius(6)
+                }
+            }
+
+            if !store.ipRefreshLog.isEmpty {
+                Text(store.ipRefreshLog)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .cornerRadius(9)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
+        .onChange(of: store.proxyInfo) { _ in store.saveSettings() }
+        .onChange(of: store.refreshURL) { _ in store.saveSettings() }
     }
 
     // MARK: - 搜索店铺
