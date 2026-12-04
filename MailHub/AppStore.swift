@@ -67,6 +67,10 @@ final class AppStore: ObservableObject {
     @Published var refreshURL = "https://i.fxdx.in/actionlinks/do/changeip/WXXCrG4gRV6aQTvQUYJ0oA"
     @Published var refreshingIP = false
     @Published var ipRefreshLog = ""
+    /// 刷新结果摘要：直接印在「点击刷新」长条上（成功/失败都在这显示）
+    @Published var ipRefreshStatus = ""
+    /// true 成功 / false 失败 / nil 还没刷过
+    @Published var ipRefreshOK: Bool? = nil
     /// 最近一次导出的 xlsx 路径
     @Published var exportURL: URL?
 
@@ -685,12 +689,18 @@ final class AppStore: ObservableObject {
     func refreshIP(times: Int = 1) async {
         let link = refreshURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: link), url.scheme != nil else {
-            await MainActor.run { self.ipRefreshLog = "刷新链接格式不对" }
+            await MainActor.run {
+                self.ipRefreshLog = "刷新链接格式不对"
+                self.ipRefreshStatus = "刷新链接格式不对"
+                self.ipRefreshOK = false
+            }
             return
         }
         await MainActor.run {
             self.refreshingIP = true
             self.ipRefreshLog = ""
+            self.ipRefreshStatus = ""
+            self.ipRefreshOK = nil
         }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 12
@@ -709,13 +719,30 @@ final class AppStore: ObservableObject {
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if code == 429 {
                     log += "\(tag)太频繁（HTTP 429），等几秒再点\n"
+                    await MainActor.run {
+                        self.ipRefreshStatus = "太频繁（HTTP 429），等几秒再点"
+                        self.ipRefreshOK = false
+                    }
                 } else if (200..<300).contains(code) {
                     log += "\(tag)成功 HTTP \(code) \(snippet)\n"
+                    await MainActor.run {
+                        self.ipRefreshStatus = "刷新成功 HTTP \(code)"
+                        self.ipRefreshOK = true
+                    }
                 } else {
                     log += "\(tag)HTTP \(code) \(snippet)\n"
+                    await MainActor.run {
+                        self.ipRefreshStatus = "刷新失败 HTTP \(code)"
+                        self.ipRefreshOK = false
+                    }
                 }
             } catch {
                 log += "\(tag)失败：\(error.localizedDescription)\n"
+                let reason = error.localizedDescription
+                await MainActor.run {
+                    self.ipRefreshStatus = "刷新失败：" + reason
+                    self.ipRefreshOK = false
+                }
             }
             await MainActor.run { self.ipRefreshLog = log }
             if i < count {

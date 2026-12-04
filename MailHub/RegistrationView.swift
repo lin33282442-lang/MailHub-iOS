@@ -152,6 +152,20 @@ struct RegistrationView: View {
 
     // MARK: - 代理 / IP 面板（常驻首页，随时改随时刷）
 
+    /// 刷新长条的文字颜色：成功绿、失败红、其它跟随主题
+    private var barTextColor: Color {
+        if store.refreshingIP { return .accentColor }
+        guard let ok = store.ipRefreshOK else { return .accentColor }
+        return ok ? Color.green : Color.red
+    }
+
+    /// 刷新长条的底色
+    private var barBackground: Color {
+        if store.refreshingIP { return Color.accentColor.opacity(0.35) }
+        guard let ok = store.ipRefreshOK else { return Color.accentColor.opacity(0.16) }
+        return ok ? Color.green.opacity(0.16) : Color.red.opacity(0.14)
+    }
+
     private var proxyPanel: some View {
         VStack(alignment: .leading, spacing: 6) {
             // 第 1 行：IP
@@ -188,34 +202,37 @@ struct RegistrationView: View {
                     .cornerRadius(6)
             }
 
-            // 刷新行下面：手动点一次刷一次
+            // 刷新行下面：手动点一次刷一次，结果直接显示在这条长条里
             Button {
                 Task { await store.refreshIP() }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     if store.refreshingIP {
                         ProgressView().scaleEffect(0.55).frame(width: 13, height: 13)
+                        Text("刷新中…")
+                    } else if let ok = store.ipRefreshOK {
+                        Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(store.ipRefreshStatus)
                     } else {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11, weight: .semibold))
+                        Text("点击刷新")
                     }
-                    Text(store.refreshingIP ? "刷新中…" : "点击刷新")
-                        .font(.system(size: 11, weight: .semibold))
                 }
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .foregroundStyle(barTextColor)
+                .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-                .background(Color.accentColor.opacity(store.refreshingIP ? 0.35 : 0.16))
+                .background(barBackground)
                 .cornerRadius(6)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(store.refreshingIP)
-
-            if !store.ipRefreshLog.isEmpty {
-                Text(store.ipRefreshLog)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
