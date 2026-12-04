@@ -7,8 +7,8 @@ on:
 
 jobs:
   build:
-    # 参考 RemoteCast 实测：ARM64 池容量紧张易被取消，Intel runner 更稳定
-    runs-on: macos-15-intel
+    # macos-15-intel 这段时间分配不到机器（job 直接 0 步骤失败），改用标准 macos-15
+    runs-on: macos-15
     timeout-minutes: 30
 
     steps:
@@ -52,15 +52,16 @@ jobs:
           cp -R "$APP" "$STAGE/MailHub.app"
 
           # ad-hoc 签名（替代开发者账号签名），TrollStore 可直接安装。
-          # 必须带 entitlements：键盘扩展要靠 App Group 读主 App 写的队列。
+          # 带 entitlements 是为了保留 App Group，日后若再加扩展能直接读到队列。
           ldid -S"$GITHUB_WORKSPACE/MailHub/MailHub.entitlements" "$STAGE/MailHub.app/MailHub"
 
+          # 键盘扩展已移除（TrollStore 下会被系统卸载），这里只做兜底
           if [ -d "$STAGE/MailHub.app/PlugIns" ]; then
             for APPEX in "$STAGE/MailHub.app/PlugIns/"*.appex; do
               [ -e "$APPEX" ] || continue
               NAME=$(basename "$APPEX" .appex)
-              echo "签名扩展: $NAME"
-              ldid -S"$GITHUB_WORKSPACE/Keyboard/Keyboard.entitlements" "$APPEX/$NAME"
+              echo "发现扩展: $NAME"
+              ldid -S "$APPEX/$NAME"
             done
           fi
 
