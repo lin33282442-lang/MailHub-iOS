@@ -46,7 +46,7 @@ enum XLSXExporter {
 
         let sheet = worksheetXML(rows: rows)
 
-        var zip = MiniZip()
+        var zip = MiniZipWriter()
         zip.add("[Content_Types].xml", contentTypesXML)
         zip.add("_rels/.rels", rootRelsXML)
         zip.add("xl/workbook.xml", workbookXML)
@@ -139,7 +139,7 @@ enum XLSXExporter {
 
 // MARK: - 极简 zip（store 模式，不压缩）
 
-struct MiniZip {
+struct MiniZipWriter {
     private struct Entry {
         let name: [UInt8]
         let size: UInt32
@@ -157,20 +157,20 @@ struct MiniZip {
     mutating func add(_ name: String, _ data: Data) {
         let payload = [UInt8](data)
         let nameBytes = [UInt8](name.utf8)
-        let crc = MiniZip.crc32(payload)
+        let crc = MiniZipWriter.crc32(payload)
         let offset = UInt32(bytes.count)
 
-        bytes += MiniZip.u32(0x0403_4b50)
-        bytes += MiniZip.u16(20)
-        bytes += MiniZip.u16(0x0800)      // 文件名 UTF-8
-        bytes += MiniZip.u16(0)           // 存储，不压缩
-        bytes += MiniZip.u16(0)           // 时间
-        bytes += MiniZip.u16(0x0021)      // 日期 1980-01-01
-        bytes += MiniZip.u32(crc)
-        bytes += MiniZip.u32(UInt32(payload.count))
-        bytes += MiniZip.u32(UInt32(payload.count))
-        bytes += MiniZip.u16(UInt16(nameBytes.count))
-        bytes += MiniZip.u16(0)
+        bytes += MiniZipWriter.u32(0x0403_4b50)
+        bytes += MiniZipWriter.u16(20)
+        bytes += MiniZipWriter.u16(0x0800)      // 文件名 UTF-8
+        bytes += MiniZipWriter.u16(0)           // 存储，不压缩
+        bytes += MiniZipWriter.u16(0)           // 时间
+        bytes += MiniZipWriter.u16(0x0021)      // 日期 1980-01-01
+        bytes += MiniZipWriter.u32(crc)
+        bytes += MiniZipWriter.u32(UInt32(payload.count))
+        bytes += MiniZipWriter.u32(UInt32(payload.count))
+        bytes += MiniZipWriter.u16(UInt16(nameBytes.count))
+        bytes += MiniZipWriter.u16(0)
         bytes += nameBytes
         bytes += payload
 
@@ -182,35 +182,35 @@ struct MiniZip {
         let cdOffset = UInt32(bytes.count)
         var cd: [UInt8] = []
         for e in entries {
-            cd += MiniZip.u32(0x0201_4b50)
-            cd += MiniZip.u16(20)
-            cd += MiniZip.u16(20)
-            cd += MiniZip.u16(0x0800)
-            cd += MiniZip.u16(0)
-            cd += MiniZip.u16(0)
-            cd += MiniZip.u16(0x0021)
-            cd += MiniZip.u32(e.crc)
-            cd += MiniZip.u32(e.size)
-            cd += MiniZip.u32(e.size)
-            cd += MiniZip.u16(UInt16(e.name.count))
-            cd += MiniZip.u16(0)
-            cd += MiniZip.u16(0)
-            cd += MiniZip.u16(0)
-            cd += MiniZip.u16(0)
-            cd += MiniZip.u32(0)
-            cd += MiniZip.u32(e.offset)
+            cd += MiniZipWriter.u32(0x0201_4b50)
+            cd += MiniZipWriter.u16(20)
+            cd += MiniZipWriter.u16(20)
+            cd += MiniZipWriter.u16(0x0800)
+            cd += MiniZipWriter.u16(0)
+            cd += MiniZipWriter.u16(0)
+            cd += MiniZipWriter.u16(0x0021)
+            cd += MiniZipWriter.u32(e.crc)
+            cd += MiniZipWriter.u32(e.size)
+            cd += MiniZipWriter.u32(e.size)
+            cd += MiniZipWriter.u16(UInt16(e.name.count))
+            cd += MiniZipWriter.u16(0)
+            cd += MiniZipWriter.u16(0)
+            cd += MiniZipWriter.u16(0)
+            cd += MiniZipWriter.u16(0)
+            cd += MiniZipWriter.u32(0)
+            cd += MiniZipWriter.u32(e.offset)
             cd += e.name
         }
         var out = bytes
         out += cd
-        out += MiniZip.u32(0x0605_4b50)
-        out += MiniZip.u16(0)
-        out += MiniZip.u16(0)
-        out += MiniZip.u16(UInt16(entries.count))
-        out += MiniZip.u16(UInt16(entries.count))
-        out += MiniZip.u32(UInt32(cd.count))
-        out += MiniZip.u32(cdOffset)
-        out += MiniZip.u16(0)
+        out += MiniZipWriter.u32(0x0605_4b50)
+        out += MiniZipWriter.u16(0)
+        out += MiniZipWriter.u16(0)
+        out += MiniZipWriter.u16(UInt16(entries.count))
+        out += MiniZipWriter.u16(UInt16(entries.count))
+        out += MiniZipWriter.u32(UInt32(cd.count))
+        out += MiniZipWriter.u32(cdOffset)
+        out += MiniZipWriter.u16(0)
         return Data(out)
     }
 
