@@ -859,6 +859,10 @@ final class AppStore: ObservableObject {
 
     // MARK: 双验证码提取
 
+    /// 取邮箱验证码。
+    /// 通道顺序改成「HTTPS（Graph / Outlook REST）→ IMAP」：
+    /// HTTPS 返回的正文是微软服务端解码好的 HTML，不会踩 multipart / base64 的坑；
+    /// IMAP 留作兜底（没网走 443、或账号缺 client_id 时）。
     private func mailCode(for email: String) async throws -> String {
         guard let account = accounts.first(where: {
             $0.email.lowercased() == email.lowercased()
@@ -871,24 +875,61 @@ final class AppStore: ObservableObject {
         if account.oauthToken.isEmpty && isMS {
             throw ProfileError.missingToken(account.email)
         }
-        let mails = try await fetchMails(for: account, limit: 20)
-        guard let first = CodeExtractor.extract(from: mails).first else {
-            // 自查用：把取到几封、主题是什么、正文解出来多长写进运行日志，
-            // 下次「明明有验证码却说没找到」时能直接定位是取信失败还是解码失败
-            let emptyBodies = mails.filter { $0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
-            appendLog("ℹ \(email) 取到 \(mails.count) 封，正文为空的 \(emptyBodies) 封")
-            for mail in mails.prefix(4) {
-                appendLog("ℹ · \(mail.subject)（正文 \(mail.body.count) 字）")
+
+        var notes: [String] = []
+
+        // ① HTTPS 通道
+        do {
+            let cred = try await webCredential(for: account)
+            let channel = GraphMailClient.channel(for: cred.scopeUsed)
+            let mails = try await GraphMailClient.fetchMails(
+                accessToken: cred.accessToken, scope: cred.scopeUsed, limit: 20)
+            if let hit = CodeExtractor.extract(from: mails).first {
+                appendLog("✓ \(email) \(channel.label) 取到 \(mails.count) 封 → 码 \(hit.code)")
+                return hit.code
             }
-            if let sample = mails.first(where: { !$0.body.isEmpty })?.body {
-                let flat = sample.replacingOccurrences(of: "\n", with: " ")
-                appendLog("ℹ 正文样本：\(flat.prefix(140))")
-            }
-            if mails.isEmpty { throw ProfileError.noCodeDetail("一封都没取到") }
-            if emptyBodies == mails.count { throw ProfileError.bodyUnreadable }
-            throw ProfileError.noCodeDetail("取到 \(mails.count) 封，正文非空 \(mails.count - emptyBodies) 封")
+            notes.append("\(channel.label) \(mails.count) 封")
+            logMailDiagnostics(email: email, mails: mails, channel: channel.label)
+        } catch {
+            notes.append("HTTPS 失败")
+            appendLog("✗ \(email) HTTPS: \(error.localizedDescription)")
         }
-        return first.code
+
+        // ② IMAP 兜底
+        do {
+            let client = try await makeAuthenticatedClient(for: account)
+            let mails = try await client.fetchBodies(limit: 20)
+            try? await client.logout()
+            if let hit = CodeExtractor.extract(from: mails).first {
+                appendLog("✓ \(email) IMAP 取到 \(mails.count) 封 → 码 \(hit.code)")
+                return hit.code
+            }
+            notes.append("IMAP \(mails.count) 封")
+            logMailDiagnostics(email: email, mails: mails, channel: "IMAP")
+        } catch {
+            notes.append("IMAP 失败")
+            appendLog("✗ \(email) IMAP: \(error.localizedDescription)")
+        }
+
+        throw ProfileError.noCodeDetail(notes.joined(separator: "，"))
+    }
+
+    /// 取不到码时把「取了几封 / 每封主题 / 正文长度 / 正文样本」写进运行日志，
+    /// 下次直接把日志截图发来就能定位是没取到信，还是正文解码不对。
+    private func logMailDiagnostics(email: String, mails: [FetchedMail], channel: String) {
+        let emptyBodies = mails.filter {
+            $0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }.count
+        appendLog("ℹ \(email) \(channel)：\(mails.count) 封，正文为空 \(emptyBodies) 封")
+        for mail in mails.prefix(5) {
+            appendLog("ℹ · \(mail.subject)（\(mail.body.count) 字）")
+        }
+        if let sample = mails.first(where: { !$0.body.isEmpty })?.body {
+            let flat = sample
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "  ", with: " ")
+            appendLog("ℹ 正文样本：\(flat.prefix(160))")
+        }
     }
 
     @MainActor

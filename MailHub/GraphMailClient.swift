@@ -168,20 +168,27 @@ enum GraphMailClient {
         return nil
     }
 
+    /// Graph 返回的是完整 HTML：先去掉 script/style（否则 CSS 里的 #222222 会被当成验证码），
+    /// 块级标签换成换行、其它标签换成空格，验证码才能落在独立一行上。
     private static func stripHTML(_ html: String) -> String {
         guard !html.isEmpty else { return "" }
         var text = html
-        if let regex = try? NSRegularExpression(pattern: "(?is)<(script|style).*?>.*?</\\1>") {
-            let range = NSRange(text.startIndex..., in: text)
-            text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: "")
-        }
-        text = text.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
-        text = text.replacingOccurrences(of: "</p>", with: "\n", options: .caseInsensitive)
-        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        text = text.replacingOccurrences(of: "(?is)<(script|style).*?</\\1>", with: "",
+                                         options: .regularExpression)
+        text = text.replacingOccurrences(of: "(?i)<br\\s*/?>", with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(
+            of: "(?i)</(?:p|div|tr|td|th|li|h[1-6]|table|tbody|section|header|footer|center)>",
+            with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(of: "<[^>]{0,2000}>", with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: "&nbsp;", with: " ", options: .caseInsensitive)
         text = text.replacingOccurrences(of: "&amp;", with: "&", options: .caseInsensitive)
-        text = text.replacingOccurrences(of: "&#39;", with: "'", options: .caseInsensitive)
+        text = text.replacingOccurrences(of: "&lt;", with: "<", options: .caseInsensitive)
+        text = text.replacingOccurrences(of: "&gt;", with: ">", options: .caseInsensitive)
         text = text.replacingOccurrences(of: "&quot;", with: "\"", options: .caseInsensitive)
+        text = text.replacingOccurrences(of: "&#39;", with: "'", options: .caseInsensitive)
+        text = text.replacingOccurrences(of: "&#8203;", with: "")
+        text = text.replacingOccurrences(of: "\u{200C}", with: "")
+        text = text.replacingOccurrences(of: "\u{200B}", with: "")
         return text
     }
 }
