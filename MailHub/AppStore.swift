@@ -1087,6 +1087,8 @@ final class AppStore: ObservableObject {
     @Published var pasteSharedOK = true
     /// 从别的 App 切回来时，自动换下一项并跳回目标 App
     @Published var pasteAutoReturn = true
+    /// 给「快捷指令」读的队列文件（Documents/paste_queue.txt）
+    @Published var pasteQueueFilePath = ""
 
     /// 当前该项粘的是什么
     var pasteCurrent: PasteItem? {
@@ -1113,6 +1115,7 @@ final class AppStore: ObservableObject {
         pasteFinished = false
         pasteTitle = "注册资料\(profile.index)"
         pasteSharedOK = PasteSharedStore.available
+        writePasteQueueFile()
         copyPasteItem(at: 0)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         appendLog("→ 连续粘贴：\(pasteTitle) 共 \(items.count) 项"
@@ -1176,6 +1179,30 @@ final class AppStore: ObservableObject {
                 UIApplication.shared.open(url)
                 return
             }
+        }
+    }
+
+    /// 把队列写成纯文本，一行一项（只有值，没有标签），供系统「快捷指令」读取。
+    ///
+    /// 路径固定在 Documents/paste_queue.txt。工程已开 UIFileSharingEnabled，
+    /// 所以在「文件 → 我的 iPhone → 注册助手」里能看到并选到它。
+    /// 快捷指令的做法：读这个文件按换行拆成列表 → 看剪贴板当前是第几项 →
+    /// 复制下一项。这样 App 不需要在后台运行，也不需要任何扩展。
+    @MainActor
+    func writePasteQueueFile() {
+        guard !pasteItems.isEmpty else { return }
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let url = dir.appendingPathComponent("paste_queue.txt")
+        // 末尾留一个换行，按换行拆分时不会丢掉最后一项
+        let text = pasteItems.map { $0.value }.joined(separator: "\n") + "\n"
+        do {
+            // 覆盖同一路径，不删文件：快捷指令保存的是对这个文件的引用，
+            // 删了重建会让引用失效，下次要重新选一次文件。
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            pasteQueueFilePath = url.path
+            appendLog("ℹ 队列文件已写出：\(pasteItems.count) 项 → Documents/paste_queue.txt")
+        } catch {
+            appendLog("✗ 队列文件写出失败：\(error.localizedDescription)")
         }
     }
 
