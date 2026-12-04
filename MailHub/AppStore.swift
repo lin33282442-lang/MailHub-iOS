@@ -509,7 +509,8 @@ final class AppStore: ObservableObject {
         accounts.first { $0.email.lowercased() == email.lowercased() }?.password ?? ""
     }
 
-    /// 一次选多个文件，按内容自动识别：邮箱账号 / 接码链接 / 邮编库
+    /// 一次选多个文件；每个文件都按内容逐行识别，
+    /// 所以邮箱、接码链接、邮编可以混在同一个 TXT 里。
     func importAuxFiles(_ urls: [URL]) {
         for url in urls {
             let secured = url.startAccessingSecurityScopedResource()
@@ -529,21 +530,33 @@ final class AppStore: ObservableObject {
                 appendLog("✗ 文本解码失败: \(url.lastPathComponent)")
                 continue
             }
-            switch ProfileGenerator.detect(text, filename: url.lastPathComponent) {
-            case .mailAccounts:
-                let result = AccountImporter.parse(text)
-                let added = addAccounts(result.accounts)
-                appendLog("✓ 邮箱账号 \(url.lastPathComponent)：识别 \(result.accounts.count)，新增 \(added)")
-            case .phoneLinks:
-                let links = ProfileGenerator.parsePhoneLinks(text)
+
+            var notes: [String] = []
+
+            // 邮箱（带密码的行才收）
+            let mail = AccountImporter.parse(text)
+            if !mail.accounts.isEmpty {
+                let added = addAccounts(mail.accounts)
+                notes.append("邮箱 \(mail.accounts.count) 条（新增 \(added)）")
+            }
+            // 接码链接：手机号 + http 链接
+            let links = ProfileGenerator.parsePhoneLinks(text)
+            if !links.isEmpty {
                 phoneLinks = links
-                saveAuxData()
-                appendLog("✓ 接码链接 \(url.lastPathComponent)：\(links.count) 条")
-            case .zipCodes:
-                let zips = ProfileGenerator.parseZipCodes(text)
+                notes.append("接码 \(links.count) 条")
+            }
+            // 邮编库
+            let zips = ProfileGenerator.parseZipCodes(text)
+            if !zips.isEmpty {
                 zipCodes = zips
-                saveAuxData()
-                appendLog("✓ 邮编库 \(url.lastPathComponent)：\(zips.count) 个")
+                notes.append("邮编 \(zips.count) 个")
+            }
+
+            if notes.isEmpty {
+                appendLog("✗ \(url.lastPathComponent)：没识别到邮箱 / 接码 / 邮编")
+            } else {
+                if !links.isEmpty || !zips.isEmpty { saveAuxData() }
+                appendLog("✓ \(url.lastPathComponent)：" + notes.joined(separator: "，"))
             }
         }
         buildProfiles()

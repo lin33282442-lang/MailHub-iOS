@@ -399,7 +399,7 @@ struct RegistrationView: View {
                 .font(.system(size: 34))
                 .foregroundStyle(.secondary)
             Text("还没有注册资料").font(.headline)
-            Text("点上方「选择资料文件」，一次选 2~3 个文件：\n邮箱账号 TXT、接码链接 TXT、（可选）邮编库 TXT。\n按内容自动识别，导入后自动生成资料卡片并导出 xlsx。")
+            Text("点上方「选择资料文件」。邮箱、接码链接、邮编可以分开选，\n也可以全写在一个 TXT 里，按内容逐行自动识别。\n导入后自动生成资料卡片并导出 xlsx。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -659,7 +659,7 @@ private struct PageCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Text("注册资料\(profile.index)")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 19, weight: .heavy))
                 Button {
                     guard !fullName.isEmpty else { return }
                     UIPasteboard.general.string = fullName
