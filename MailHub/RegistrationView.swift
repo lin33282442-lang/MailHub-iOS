@@ -203,36 +203,36 @@ struct RegistrationView: View {
             }
 
             // 刷新行下面：手动点一次刷一次，结果直接显示在这条长条里
-            Button {
-                Task { await store.refreshIP() }
-            } label: {
-                HStack(spacing: 5) {
-                    if store.refreshingIP {
-                        ProgressView().scaleEffect(0.55).frame(width: 13, height: 13)
-                        Text("刷新中…")
-                    } else if let ok = store.ipRefreshOK {
-                        Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(store.ipRefreshStatus)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("点击刷新")
-                    }
+            // 用 onTapGesture 而不是 Button：Button 被外层手势打断时会「点了没反应」
+            HStack(spacing: 5) {
+                if store.refreshingIP {
+                    ProgressView().scaleEffect(0.55).frame(width: 13, height: 13)
+                    Text(store.ipRefreshStatus.isEmpty ? "刷新中…" : store.ipRefreshStatus)
+                } else if let ok = store.ipRefreshOK {
+                    Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(store.ipRefreshStatus)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("点击刷新")
                 }
-                .font(.system(size: 11, weight: .semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .foregroundStyle(barTextColor)
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(barBackground)
-                .cornerRadius(6)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(store.refreshingIP)
+            .font(.system(size: 11.5, weight: .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .foregroundStyle(barTextColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(barBackground)
+            .cornerRadius(6)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !store.refreshingIP else { return }
+                store.beginIPRefresh()
+            }
+            .accessibilityAddTraits(.isButton)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

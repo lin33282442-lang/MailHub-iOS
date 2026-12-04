@@ -5,6 +5,7 @@ import Security
 private enum ProfileError: LocalizedError {
     case accountNotFound(String)
     case noCode
+    case bodyUnreadable
     case noSMSLink
     case missingToken(String)
 
@@ -12,6 +13,7 @@ private enum ProfileError: LocalizedError {
         switch self {
         case .accountNotFound(let email): return "账号池里找不到 \(email)，请重新导入邮箱账号"
         case .noCode: return "最近邮件里未找到验证码"
+        case .bodyUnreadable: return "取到邮件但正文解码为空，请把「运行日志」截图反馈"
         case .noSMSLink: return "该店铺没有接码链接"
         case .missingToken(let email):
             return "\(email) 没有 OAuth 令牌：微软已停用邮箱密码登录，导入文件要带第 3、4 段（client_id 与 refresh_token）"
@@ -685,74 +687,114 @@ final class AppStore: ObservableObject {
         UserDefaults.standard.set(refreshURL, forKey: refreshURLKey)
     }
 
-    /// 请求刷新链接（默认点一次刷一次；传 times 可连刷）
+    /// 用户点「点击刷新」：先同步把界面状态改成「正在请求」，网络再慢也看得见反应
+    @MainActor
+    func beginIPRefresh() {
+        guard !refreshingIP else { return }
+        refreshingIP = true
+        ipRefreshOK = nil
+        ipRefreshStatus = "正在请求刷新…"
+        ipRefreshLog = ""
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        appendLog("→ 点击刷新 IP")
+        Task { await self.performIPRefresh() }
+    }
+
+    /// 菜单入口 / 兼容旧调用
     func refreshIP(times: Int = 1) async {
+        let started = await MainActor.run { () -> Bool in
+            if self.refreshingIP { return false }
+            self.refreshingIP = true
+            self.ipRefreshOK = nil
+            self.ipRefreshStatus = "正在请求刷新…"
+            self.ipRefreshLog = ""
+            return true
+        }
+        guard started else { return }
+        await performIPRefresh(attempts: max(times, 1))
+    }
+
+    /// 真正发请求：超时 10 秒、自动重试一次，结果直接写在刷新长条上
+    private func performIPRefresh(attempts: Int = 2) async {
         let link = refreshURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: link), url.scheme != nil else {
-            await MainActor.run {
-                self.ipRefreshLog = "刷新链接格式不对"
-                self.ipRefreshStatus = "刷新链接格式不对"
-                self.ipRefreshOK = false
-            }
+        guard let url = URL(string: link),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else {
+            await finishIPRefresh(ok: false, status: "刷新链接格式不对")
             return
         }
-        await MainActor.run {
-            self.refreshingIP = true
-            self.ipRefreshLog = ""
-            self.ipRefreshStatus = ""
-            self.ipRefreshOK = nil
-        }
+
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 14
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         let session = URLSession(configuration: config)
+
         var log = ""
-        let count = max(times, 1)
-        for i in 1...count {
-            let tag = count == 1 ? "" : "第 \(i) 次 · "
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
-                                     timeoutInterval: 12)
+        var status = "刷新失败"
+        var ok = false
+
+        for attempt in 1...max(attempts, 1) {
+            var request = URLRequest(url: url,
+                                     cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+                                     timeoutInterval: 10)
             request.httpMethod = "GET"
+            request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                             + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+                             forHTTPHeaderField: "User-Agent")
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
             do {
                 let (data, response) = try await session.data(for: request)
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                let snippet = String(data: data.prefix(40), encoding: .utf8)?
+                let snippet = String(data: data.prefix(60), encoding: .utf8)?
+                    .replacingOccurrences(of: "\n", with: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if code == 429 {
-                    log += "\(tag)太频繁（HTTP 429），等几秒再点\n"
-                    await MainActor.run {
-                        self.ipRefreshStatus = "太频繁（HTTP 429），等几秒再点"
-                        self.ipRefreshOK = false
-                    }
-                } else if (200..<300).contains(code) {
-                    log += "\(tag)成功 HTTP \(code) \(snippet)\n"
-                    await MainActor.run {
-                        self.ipRefreshStatus = "刷新成功 HTTP \(code)"
-                        self.ipRefreshOK = true
-                    }
+                    status = "太频繁，等 3 秒再点"
+                    ok = false
+                    log += "第\(attempt)次 HTTP 429 \(snippet)\n"
+                } else if (200..<400).contains(code) {
+                    status = "刷新成功 HTTP \(code)"
+                    ok = true
+                    log += "第\(attempt)次 成功 HTTP \(code) \(snippet)\n"
                 } else {
-                    log += "\(tag)HTTP \(code) \(snippet)\n"
-                    await MainActor.run {
-                        self.ipRefreshStatus = "刷新失败 HTTP \(code)"
-                        self.ipRefreshOK = false
-                    }
+                    status = "刷新失败 HTTP \(code)"
+                    ok = false
+                    log += "第\(attempt)次 HTTP \(code) \(snippet)\n"
                 }
             } catch {
-                log += "\(tag)失败：\(error.localizedDescription)\n"
-                let reason = error.localizedDescription
-                await MainActor.run {
-                    self.ipRefreshStatus = "刷新失败：" + reason
-                    self.ipRefreshOK = false
+                let ns = error as NSError
+                if ns.code == NSURLErrorTimedOut {
+                    status = "超时 10 秒无响应（网络不通）"
+                } else if ns.code == NSURLErrorCannotFindHost {
+                    status = "域名解析失败（DNS 问题）"
+                } else if ns.code == NSURLErrorCannotConnectToHost {
+                    status = "连不上服务器（端口被挡）"
+                } else if ns.code == NSURLErrorNotConnectedToInternet {
+                    status = "手机没有联网"
+                } else {
+                    status = "刷新失败：\(error.localizedDescription)"
                 }
+                ok = false
+                log += "第\(attempt)次 异常 \(ns.code) \(error.localizedDescription)\n"
             }
-            await MainActor.run { self.ipRefreshLog = log }
-            if i < count {
-                try? await Task.sleep(nanoseconds: 1_600_000_000)
-            }
+            let snapshot = log
+            await MainActor.run { self.ipRefreshLog = snapshot }
+            if ok { break }
+            if attempt < attempts { try? await Task.sleep(nanoseconds: 1_500_000_000) }
         }
-        await MainActor.run {
-            self.refreshingIP = false
-            self.appendLog("已请求刷新 IP 链接 \(count) 次")
-        }
+
+        session.invalidateAndCancel()
+        await finishIPRefresh(ok: ok, status: status)
+    }
+
+    @MainActor
+    private func finishIPRefresh(ok: Bool, status: String) {
+        ipRefreshStatus = status
+        ipRefreshOK = ok
+        refreshingIP = false
+        appendLog("IP 刷新：\(status)")
     }
 
     /// 按「导入窗口模版」格式导出 xlsx，写到 App 的 Documents，可分享/可用文件 App 取走
@@ -827,8 +869,21 @@ final class AppStore: ObservableObject {
         if account.oauthToken.isEmpty && isMS {
             throw ProfileError.missingToken(account.email)
         }
-        let mails = try await fetchMails(for: account, limit: 15)
+        let mails = try await fetchMails(for: account, limit: 20)
         guard let first = CodeExtractor.extract(from: mails).first else {
+            // 自查用：把取到几封、主题是什么、正文解出来多长写进运行日志，
+            // 下次「明明有验证码却说没找到」时能直接定位是取信失败还是解码失败
+            let emptyBodies = mails.filter { $0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+            appendLog("ℹ \(email) 取到 \(mails.count) 封，正文为空的 \(emptyBodies) 封")
+            for mail in mails.prefix(4) {
+                appendLog("ℹ · \(mail.subject)（正文 \(mail.body.count) 字）")
+            }
+            if let sample = mails.first(where: { !$0.body.isEmpty })?.body {
+                let flat = sample.replacingOccurrences(of: "\n", with: " ")
+                appendLog("ℹ 正文样本：\(flat.prefix(140))")
+            }
+            if mails.isEmpty { throw ProfileError.noCode }
+            if emptyBodies == mails.count { throw ProfileError.bodyUnreadable }
             throw ProfileError.noCode
         }
         return first.code

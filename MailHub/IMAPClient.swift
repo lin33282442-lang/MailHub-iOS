@@ -326,68 +326,14 @@ final class IMAPClient {
 
         let subject = decodeMIME(headerValue("Subject", in: text))
         let date = headerValue("Date", in: text)
-        let plain = decodeMailBody(body)
+        // 按 MIME 树逐层解码（multipart 里验证码常在 base64 / quoted-printable 的 part 里）
+        var plain = MIMEDecoder.bodyText(from: body)
+        if plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // 兜底：万一 MIME 拆失败，直接原样返回，至少让正则还能看到数字
+            plain = body
+        }
         return FetchedMail(uid: uid, subject: subject.isEmpty ? "(无主题)" : subject,
                            dateString: date, body: plain)
-    }
-
-    /// 解码邮件正文：处理 Content-Transfer-Encoding（base64 / quoted-printable）与 HTML 标签
-    private func decodeMailBody(_ raw: String) -> String {
-        // 邮件原文用 CRLF，先统一成 LF，否则 "\n\n" 空行判断永远不命中
-        var body = raw
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        // 分离头部与正文（第一个空行）
-        if let sep = body.range(of: "\n\n") {
-            let head = String(body[..<sep.lowerBound])
-            let content = String(body[sep.upperBound...])
-            let encoding = headerValue("Content-Transfer-Encoding", in: head).lowercased()
-            if encoding.contains("base64") {
-                let cleaned = content.filter { !$0.isWhitespace }
-                if let data = Data(base64Encoded: cleaned) {
-                    body = String(data: data, encoding: .utf8)
-                        ?? String(decoding: data, as: UTF8.self)
-                }
-            } else if encoding.contains("quoted-printable") {
-                body = decodeQuotedPrintable(content)
-            } else {
-                body = content
-            }
-        }
-        // 去 HTML 标签
-        if body.contains("<") && body.contains(">") {
-            body = stripHTML(body)
-        }
-        return body
-    }
-
-    private func decodeQuotedPrintable(_ text: String) -> String {
-        var result = ""
-        var idx = text.startIndex
-        while idx < text.endIndex {
-            if text[idx] == "=",
-               let next = text.index(idx, offsetBy: 1, limitedBy: text.endIndex),
-               next < text.endIndex {
-                let hex = String(text[next...].prefix(2))
-                if hex.count == 2, let value = UInt8(hex, radix: 16) {
-                    result.append(Character(UnicodeScalar(value)))
-                    idx = text.index(next, offsetBy: 2)
-                    continue
-                }
-            }
-            result.append(text[idx])
-            idx = text.index(after: idx)
-        }
-        return result
-    }
-
-    private func stripHTML(_ html: String) -> String {
-        var text = html
-        text = text.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
-        text = text.replacingOccurrences(of: "</p>", with: "\n", options: .caseInsensitive)
-        let pattern = "<[^>]+>"
-        text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
-        return text
     }
 
     private func extractNumber(after marker: String, in text: String) -> UInt32? {

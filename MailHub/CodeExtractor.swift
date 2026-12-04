@@ -40,7 +40,10 @@ enum CodeExtractor {
         "地址", "邮编", "邮政编码", "street address"
     ]
 
-    private static let keywordPattern = #"(?i)(verification\s*code|verify\s*code|security\s*code|confirmation\s*code|login\s*code|one[\s\-]*time\s*(?:code|password|passcode)|your\s*code|code\s*(?:is|:|：)|passcode|\botp\b|\bpin\b|g-?code|验证码|校验码|动态码|确认码|安全码|驗證碼)"#
+    private static let keywordPattern = #"(?i)(verification\s*code|verify\s*code|security\s*code|confirmation\s*code|login\s*code|one[\s\-]*time\s*(?:code|password|passcode)|your\s*code|code\s*(?:is|:|：)|passcode|\botp\b|\bpin\b|g-?code|verify\s+your\s+(?:email|account|identity)|confirm\s+your\s+(?:email|account)|验证码|校验码|动态码|确认码|安全码|驗證碼)"#
+
+    /// 标题里出现这些就说明「这封就是要验证码的」，可以放心在全文里找 6 位数字
+    private static let subjectHintPattern = #"(?i)(verify|verification|confirm|confirmation|security\s*code|sign[\s\-]*in|log[\s\-]*in|one[\s\-]*time|activate|验证|校验|确认|安全码|登录)"#
 
     /// 关键词后紧跟的 4/6 位数字（6 位优先）
     private static let nearDigitPatterns = [
@@ -112,9 +115,13 @@ enum CodeExtractor {
             }
         }
 
-        // 4) 标题含关键词才做全文兜底，否则宁可不给码
-        guard firstRange(keywordPattern, in: subject) != nil else { return nil }
-        for pattern in [standalone6, standalone4] {
+        // 4) 标题像验证/确认类邮件才做全文兜底，否则宁可不给码
+        //    「Verify your email address」这种标题里没有 code，也要认
+        let subjectHasKeyword = firstRange(keywordPattern, in: subject) != nil
+        let subjectIsHint = subjectHasKeyword || firstRange(subjectHintPattern, in: subject) != nil
+        guard subjectIsHint else { return nil }
+        // 只有模糊提示（verify / confirm / 登录）时只认 6 位，4 位容易撞年份或订单尾号
+        for pattern in (subjectHasKeyword ? [standalone6, standalone4] : [standalone6]) {
             if let hit = firstCapture(pattern, in: text),
                isValidCode(hit.value), !looksLikeAddress(hit.context) {
                 return (hit.value, "标题含关键词: \(hit.context)")
