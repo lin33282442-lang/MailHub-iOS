@@ -15,7 +15,7 @@ struct ImportResult: Identifiable {
 /// 主格式（4 段，---- 分隔）：
 ///   email----password----uuid----oauthToken
 /// 例：
-///   McnabbSolymani596@hotmail.com----lqnxuvz4125----9e5f94bc-....----M.C508_BAY.0.U.MsaArtifacts...
+///   example01@hotmail.com----lqnxuvz4125----9e5f94bc-....----M.C508_BAY.0.U.MsaArtifacts...
 ///
 /// 兼容格式（每行一条）：
 ///   email:password / email,password / email;password / email|password / email password

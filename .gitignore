@@ -1,0 +1,12 @@
+# 构建产物与本地临时文件
+MailHub.ipa
+*.ipa
+_art/
+*.zip
+
+# 含真实邮箱凭据的文件，绝对不要提交
+测试-有效令牌.txt
+资料文件/
+*.txt.tmp
+
+.DS_Store

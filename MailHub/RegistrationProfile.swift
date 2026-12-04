@@ -31,8 +31,8 @@ enum AuxFileKind {
 enum ProfileGenerator {
 
     // MARK: - 姓名：在邮箱前缀的每个大写字母处分割，段与段之间换行（"加空行"）
-    // BuenaSzczurek089@hotmail.com -> "Buena\nSzczurek"
-    // 全小写前缀（loducabran6206@hotmail.com）没有大写切分点，按 6:4 拆成两段 -> "Loduca\nBran"
+    // BuenaSzczurek089@example.com -> "Buena\nSzczurek"
+    // 全小写前缀（loducabran6206@example.com）没有大写切分点，按 6:4 拆成两段 -> "Loduca\nBran"
 
     static func nameFromEmail(_ email: String) -> String {
         let parts = namePartsFromEmail(email)

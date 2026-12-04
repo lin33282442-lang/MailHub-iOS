@@ -100,7 +100,7 @@ apple-magnifier://install?url=https://你的地址/MailHub.ipa
 
 真实样例：
 ```
-McnabbSolymani596@hotmail.com----lqnxuvz4125----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C508_BAY.0.U.MsaArtifacts...
+example01@hotmail.com----your_password----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C508_BAY.0.U.MsaArtifacts...
 ```
 
 解析规则：
