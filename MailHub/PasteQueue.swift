@@ -18,9 +18,10 @@ struct PasteItem: Identifiable, Hashable {
 /// 完全靠系统剪贴板，用户在目标页面长按粘贴即可。
 enum PasteQueue {
 
-    /// 排队的先后按目标站点注册/开店表单的实际填写顺序：
-    /// 邮箱 → 密码 → 姓名 → 店铺名 → 邮编 → 电话，
-    /// 后面接两个验证码和接码链接（有内容才排进去）。
+    /// 排队的先后严格按 Vinted「Sign up」页的实际字段顺序：
+    /// First name → Last name → Email → Password → Postal code，
+    /// 后面才是电话、两个验证码、接码链接、店铺名（开店时才用到）。
+    /// 姓名会被拆成两段，因为页面上就是两个独立输入框。
     static func items(for profile: RegistrationProfile) -> [PasteItem] {
         var list: [PasteItem] = []
 
@@ -31,12 +32,19 @@ enum PasteQueue {
                                   label: label, value: v, mono: mono))
         }
 
-        add("邮箱", profile.email, mono: true)
-        add("密码", AppStore.registrationPassword, mono: true)
-        add("姓名", ProfileGenerator.nameParts(profile.name).joined(separator: " "))
-        add("店铺名", profile.storeName)
-        add("邮编", profile.zip)
-        add("电话", profile.phone, mono: true)
+        let parts = ProfileGenerator.nameParts(profile.name)
+        if let first = parts.first {
+            if parts.count > 1 {
+                add("名 First name", first)
+                add("姓 Last name", parts.dropFirst().joined(separator: " "))
+            } else {
+                add("姓名", first)
+            }
+        }
+        add("邮箱 Email", profile.email, mono: true)
+        add("密码 Password", AppStore.registrationPassword, mono: true)
+        add("邮编 Postal", profile.zip, mono: true)
+        add("电话 Phone", profile.phone, mono: true)
         if AppStore.isRealCode(profile.mailCode) {
             add("邮箱验证码", profile.mailCode, mono: true)
         }

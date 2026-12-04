@@ -36,8 +36,8 @@ targets:
       base:
         PRODUCT_NAME: MailHub
         PRODUCT_BUNDLE_IDENTIFIER: com.zhuce.zc
-        MARKETING_VERSION: "2.12"
-        CURRENT_PROJECT_VERSION: "24"
+        MARKETING_VERSION: "2.13"
+        CURRENT_PROJECT_VERSION: "25"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "注册助手"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -86,8 +86,8 @@ targets:
       base:
         PRODUCT_NAME: ZhuceKeyboard
         PRODUCT_BUNDLE_IDENTIFIER: com.zhuce.zc.keyboard
-        MARKETING_VERSION: "2.12"
-        CURRENT_PROJECT_VERSION: "24"
+        MARKETING_VERSION: "2.13"
+        CURRENT_PROJECT_VERSION: "25"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Keyboard/Info.plist
         CODE_SIGN_ENTITLEMENTS: Keyboard/Keyboard.entitlements
