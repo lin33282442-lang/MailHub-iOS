@@ -699,12 +699,34 @@ final class AppStore: ObservableObject {
         let url = dir.appendingPathComponent(name)
         do {
             try data.write(to: url, options: .atomic)
+            // 再写一份固定名字的「最新」，在 文件 App 里一眼能找到
+            try? data.write(to: dir.appendingPathComponent("注册资料.xlsx"), options: .atomic)
+            pruneOldExports(in: dir, keeping: url)
             exportURL = url
-            appendLog("✓ 已导出 \(name)（\(profiles.count) 行）")
+            appendLog("✓ 已导出 \(name)（\(profiles.count) 行）→ 文件 App / 我的 iPhone / 注册助手")
             return url
         } catch {
             appendLog("✗ 导出失败：\(error.localizedDescription)")
             return nil
+        }
+    }
+
+    /// 只留最近 5 份带时间戳的导出，避免 Documents 里堆一堆
+    private func pruneOldExports(in dir: URL, keeping newest: URL) {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: dir,
+                                                      includingPropertiesForKeys: [.contentModificationDateKey],
+                                                      options: .skipsHiddenFiles) else { return }
+        let exports = items
+            .filter { $0.pathExtension.lowercased() == "xlsx" && $0.lastPathComponent.hasPrefix("注册资料_") }
+            .compactMap { u -> (URL, Date)? in
+                guard let d = try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                else { return nil }
+                return (u, d)
+            }
+            .sorted { $0.1 > $1.1 }
+        for (u, _) in exports.dropFirst(5) where u != newest {
+            try? fm.removeItem(at: u)
         }
     }
 
