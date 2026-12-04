@@ -721,6 +721,132 @@ private struct PageCard: View {
         return rows.joined(separator: "\n")
     }
 
+
+    /// 连续粘贴面板：一次复制一项，切到目标 App 粘贴后回来点一下换下一项。
+    /// 只用系统剪贴板，不模拟点击、不注入目标 App。
+    @ViewBuilder
+    private var pastePanel: some View {
+        if store.pasteProfileID == profile.id, !store.pasteItems.isEmpty {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.on.clipboard.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.blue)
+                    Text("连续粘贴")
+                        .font(.system(size: 12, weight: .heavy))
+                    Text(store.pasteProgressText)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button {
+                        store.stopPasteMode()
+                    } label: {
+                        Text("退出")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if let cur = store.pasteCurrent {
+                    // 当前项：点一下重新复制（有时剪贴板被别的内容顶掉了）
+                    Button {
+                        UIPasteboard.general.string = cur.value
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(cur.label)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 58, alignment: .leading)
+                            Text(cur.value)
+                                .font(cur.mono
+                                      ? .system(size: 13, weight: .bold, design: .monospaced)
+                                      : .system(size: 13, weight: .bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.blue)
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 34)
+                        .background(Color.blue.opacity(0.08))
+                        .cornerRadius(7)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    store.pasteNext()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: store.pasteFinished
+                              ? "checkmark.circle.fill" : "arrow.down.doc.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(store.pasteFinished
+                             ? "全部复制完成"
+                             : (store.pasteNextItem.map { "复制下一项：\($0.label)" }
+                                ?? "这是最后一项，点此结束"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 34)
+                    .background(store.pasteFinished ? Color.green : Color.blue)
+                    .cornerRadius(7)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                HStack(spacing: 8) {
+                    Button {
+                        store.pastePrev()
+                    } label: {
+                        Text("上一项")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(store.pasteIndex == 0)
+
+                    Text("粘完切回来点蓝色按钮")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+            .padding(9)
+            .background(Color(uiColor: .tertiarySystemGroupedBackground))
+            .cornerRadius(9)
+        } else {
+            Button {
+                store.startPasteMode(for: profile)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text("连续粘贴（一项一项复制）")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .foregroundStyle(.blue)
+                .frame(maxWidth: .infinity)
+                .frame(height: 32)
+                .background(Color.blue.opacity(0.08))
+                .cornerRadius(7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
@@ -782,6 +908,7 @@ private struct PageCard: View {
                     onFetch: { await store.fetchPhoneCode(for: profile.id) }
                 )
             }
+            pastePanel
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .top)

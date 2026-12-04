@@ -1071,6 +1071,81 @@ final class AppStore: ObservableObject {
         saveProfiles()
     }
 
+    // MARK: 连续粘贴模式
+
+    /// 把一份资料按表单顺序拆成队列，点一次复制一项。
+    /// 只写系统剪贴板：不碰目标 App，不模拟点击，不注入任何东西。
+    @Published var pasteItems: [PasteItem] = []
+    @Published var pasteIndex: Int = 0
+    /// 队列属于哪一份资料，换页或换资料时自动失效
+    @Published var pasteProfileID: UUID?
+    /// 最后一项也复制完
+    @Published var pasteFinished = false
+
+    /// 当前该项粘的是什么
+    var pasteCurrent: PasteItem? {
+        pasteItems.indices.contains(pasteIndex) ? pasteItems[pasteIndex] : nil
+    }
+
+    /// 下一项：主按钮上提前显示「点完会复制什么」
+    var pasteNextItem: PasteItem? {
+        pasteItems.indices.contains(pasteIndex + 1) ? pasteItems[pasteIndex + 1] : nil
+    }
+
+    var pasteProgressText: String {
+        guard !pasteItems.isEmpty else { return "0 / 0" }
+        return "\(min(pasteIndex + 1, pasteItems.count)) / \(pasteItems.count)"
+    }
+
+    /// 进入连续粘贴：生成队列并立刻把第一项放进剪贴板
+    @MainActor
+    func startPasteMode(for profile: RegistrationProfile) {
+        let items = PasteQueue.items(for: profile)
+        guard !items.isEmpty else { return }
+        pasteProfileID = profile.id
+        pasteItems = items
+        pasteFinished = false
+        copyPasteItem(at: 0)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        appendLog("→ 连续粘贴：注册资料\(profile.index) 共 \(items.count) 项")
+    }
+
+    @MainActor
+    func copyPasteItem(at index: Int) {
+        guard pasteItems.indices.contains(index) else { return }
+        pasteIndex = index
+        pasteFinished = false
+        UIPasteboard.general.string = pasteItems[index].value
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    /// 前进到下一项；已经在最后一项时只做完成标记，不重复复制
+    @MainActor
+    func pasteNext() {
+        guard !pasteItems.isEmpty else { return }
+        if pasteIndex + 1 < pasteItems.count {
+            copyPasteItem(at: pasteIndex + 1)
+        } else {
+            pasteFinished = true
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+    }
+
+    @MainActor
+    func pastePrev() {
+        guard pasteIndex > 0 else { return }
+        copyPasteItem(at: pasteIndex - 1)
+    }
+
+    /// 退出连续粘贴（剪贴板里最后一项保留，方便继续粘贴）
+    @MainActor
+    func stopPasteMode() {
+        pasteItems = []
+        pasteIndex = 0
+        pasteProfileID = nil
+        pasteFinished = false
+    }
+
     // MARK: - 日志
 
     func log(_ line: String) {
