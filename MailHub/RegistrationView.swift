@@ -399,7 +399,7 @@ struct RegistrationView: View {
                 .font(.system(size: 34))
                 .foregroundStyle(.secondary)
             Text("还没有注册资料").font(.headline)
-            Text("点上方「选择资料文件」。邮箱、接码链接、邮编可以分开选，\n也可以全写在一个 TXT 里，按内容逐行自动识别。\n导入后自动生成资料卡片并导出 xlsx。")
+            Text("点上方「选择资料文件」。邮箱和接码链接可以分开选，\n也可以写在同一个 TXT 里，逐行自动识别。\n邮编已内置 510 个美国邮编，随机不重复分配，不用导入。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

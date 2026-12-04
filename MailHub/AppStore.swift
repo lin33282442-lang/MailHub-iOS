@@ -488,7 +488,16 @@ final class AppStore: ObservableObject {
            let v = try? JSONDecoder().decode([PhoneLink].self, from: d) { phoneLinks = v }
         if let d = UserDefaults.standard.data(forKey: zipCodesKey),
            let v = try? JSONDecoder().decode([String].self, from: d) { zipCodes = v }
+        // 没有自备邮编库就用 App 内置的美国邮编（510 个），随机不重复分配
+        if zipCodes.isEmpty { zipCodes = Self.builtinZips }
     }
+
+    /// 内置邮编库：Bundle 里的 zips_builtin.txt
+    static let builtinZips: [String] = {
+        guard let url = Bundle.main.url(forResource: "zips_builtin", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return ProfileGenerator.parseZipCodes(text)
+    }()
 
     private func saveProfiles() {
         guard let d = try? JSONEncoder().encode(profiles) else { return }
@@ -562,23 +571,42 @@ final class AppStore: ObservableObject {
         buildProfiles()
     }
 
-    /// 配对生成资料：邮箱按序 ↔ 接码按序；邮编从库里随机不重复分配。
-    /// 重新生成时保留已提取的验证码和已生成的店铺名。
+    /// 配对生成资料：邮箱按序 ↔ 接码按序；邮编从（内置）邮编库里随机不重复分配。
+    /// 重新生成时保留已提取的验证码、已生成的店铺名和已分配的邮编。
     func buildProfiles() {
         let previous = Dictionary(profiles.map { ($0.email.lowercased(), $0) },
                                   uniquingKeysWith: { first, _ in first })
-        let shuffledZips = zipCodes.shuffled()
+        let pool = zipCodes.isEmpty ? Self.builtinZips : zipCodes
+        let shuffledZips = pool.shuffled()
+        var usedZips = Set<String>()
         var zipCursor = 0
         var built: [RegistrationProfile] = []
 
         for (i, account) in accounts.enumerated() {
             let link: PhoneLink? = i < phoneLinks.count ? phoneLinks[i] : nil
-            var zip = ""
-            if !shuffledZips.isEmpty {
-                zip = shuffledZips[zipCursor % shuffledZips.count]
-                zipCursor += 1
-            }
             let old = previous[account.email.lowercased()]
+
+            // 已有邮编沿用，其余从库里取没被占用的，取不着再循环
+            var zip = old?.zip ?? ""
+            if !zip.isEmpty && usedZips.contains(zip) { zip = "" }
+            if zip.isEmpty, !shuffledZips.isEmpty {
+                var chosen = ""
+                for step in 0..<shuffledZips.count {
+                    let candidate = shuffledZips[(zipCursor + step) % shuffledZips.count]
+                    if !usedZips.contains(candidate) {
+                        chosen = candidate
+                        zipCursor = (zipCursor + step + 1) % shuffledZips.count
+                        break
+                    }
+                }
+                if chosen.isEmpty {
+                    chosen = shuffledZips[zipCursor % shuffledZips.count]
+                    zipCursor = (zipCursor + 1) % shuffledZips.count
+                }
+                zip = chosen
+            }
+            if !zip.isEmpty { usedZips.insert(zip) }
+
             let keptStore = old?.storeName ?? ""
             built.append(RegistrationProfile(
                 index: i + 1,
@@ -683,7 +711,7 @@ final class AppStore: ObservableObject {
     func clearProfiles() {
         profiles = []
         phoneLinks = []
-        zipCodes = []
+        zipCodes = Self.builtinZips
         saveProfiles()
         saveAuxData()
         appendLog("已清空资料（邮箱账号保留）")
