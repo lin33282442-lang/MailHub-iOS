@@ -6,8 +6,6 @@ enum XLSXExporter {
 
     /// 账号平台
     static let accountPlatform = "https://www.vinted.com/member/login/email"
-    /// 打开指定网址里的注册跳转
-    static let signupURL = "https://www.vinted.com/member/login/email?ref_url=%2Fusers%2Fverification%2Fphone%2Fnew%3Fref_url%3D%252Fsettings%252Faccount"
 
     static func make(profiles: [RegistrationProfile],
                      proxy: String,
@@ -32,7 +30,6 @@ enum XLSXExporter {
             cells["C"] = accountPlatform
             cells["D"] = p.storeName
             cells["E"] = password
-            cells["H"] = p.smsURL.isEmpty ? signupURL : "\(signupURL),\(p.smsURL)"
             cells["I"] = "socks5"
             cells["J"] = proxy
             cells["L"] = refreshURL
