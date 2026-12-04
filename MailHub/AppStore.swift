@@ -1085,6 +1085,8 @@ final class AppStore: ObservableObject {
     @Published var pasteTitle = ""
     /// App Group 是否可用；不可用时键盘读不到数据，界面要提示改用剪贴板
     @Published var pasteSharedOK = true
+    /// 从别的 App 切回来时，自动换下一项并跳回目标 App
+    @Published var pasteAutoReturn = true
 
     /// 当前该项粘的是什么
     var pasteCurrent: PasteItem? {
@@ -1144,6 +1146,37 @@ final class AppStore: ObservableObject {
     func pastePrev() {
         guard pasteIndex > 0 else { return }
         copyPasteItem(at: pasteIndex - 1)
+    }
+
+    /// 从后台切回前台：说明上一项已经粘完，自动把下一项放进剪贴板。
+    /// 配合「自动跳回目标 App」，用户只需要在 Vinted 里滑一下。
+    @MainActor
+    func autoAdvancePaste() {
+        guard !pasteItems.isEmpty, !pasteFinished, pasteProfileID != nil else { return }
+        pasteNext()
+    }
+
+    /// 复制当前项后直接跳回 Vinted（装了才跳，没装就安静地什么都不做）
+    @MainActor
+    func copyCurrentAndReturn() {
+        if let cur = pasteCurrent {
+            UIPasteboard.general.string = cur.value
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        returnToVinted()
+    }
+
+    /// 跳回 Vinted。scheme 有好几种写法，逐个试，打不开就算了
+    @MainActor
+    func returnToVinted() {
+        let candidates = ["vinted://", "com.vinted.Vinted://", "vintedapp://"]
+        for string in candidates {
+            guard let url = URL(string: string) else { continue }
+            if UIApplication.shared.canOpenURL(url) {
+                UIApplication.shared.open(url)
+                return
+            }
+        }
     }
 
     /// 把队列和进度写进 App Group，键盘那边立刻能读到

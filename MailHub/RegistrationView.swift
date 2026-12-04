@@ -5,7 +5,9 @@ import UIKit
 /// 验证码不自动收，完全手动：点「取邮箱码」/「取手机码」按钮各取一次。
 struct RegistrationView: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.scenePhase) private var scenePhase
 
+    @State private var lastScenePhase: ScenePhase = .active
     @State private var page = 0
     @State private var showingPicker = false
     @State private var showingSettings = false
@@ -64,6 +66,15 @@ struct RegistrationView: View {
             }
             .onChange(of: store.profiles.count) { _ in
                 if page >= store.profiles.count { page = max(0, store.profiles.count - 1) }
+            }
+            .onChange(of: scenePhase) { phase in
+                let previous = lastScenePhase
+                lastScenePhase = phase
+                // 只有「从后台回来」才算粘完了一项；控制中心、来电之类的 .inactive 不算
+                guard phase == .active, previous == .background else { return }
+                guard store.pasteProfileID != nil, !store.pasteItems.isEmpty else { return }
+                store.autoAdvancePaste()
+                if store.pasteAutoReturn { store.returnToVinted() }
             }
         }
     }
@@ -696,7 +707,6 @@ private struct PageCard: View {
     @EnvironmentObject var store: AppStore
     let profile: RegistrationProfile
     @State private var flashedName = false
-    @State private var showKeyboardHelp = false
 
     private var fullName: String {
         ProfileGenerator.nameParts(profile.name).joined(separator: " ")
@@ -817,31 +827,31 @@ private struct PageCard: View {
                     .controlSize(.mini)
                     .disabled(store.pasteIndex == 0)
 
-                    Text("粘完切回来点蓝色按钮")
+                    Button {
+                        store.copyCurrentAndReturn()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("复制并回 Vinted")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+
+                Toggle(isOn: $store.pasteAutoReturn) {
+                    Text("切回来自动换下一项并跳回 Vinted")
                         .font(.system(size: 9.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
-
-                Button {
-                    showKeyboardHelp = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "keyboard")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text(store.pasteSharedOK
-                             ? "不想切回来？用「注册助手」键盘直接插入"
-                             : "键盘数据没同步上，只能用剪贴板")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(store.pasteSharedOK ? Color.blue : Color.orange)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
             }
             .padding(9)
             .background(Color(uiColor: .tertiarySystemGroupedBackground))
@@ -939,17 +949,5 @@ private struct PageCard: View {
                 .stroke(Color.secondary.opacity(0.15), lineWidth: 0.5)
         )
         .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
-        .alert("用键盘填，不用切回来", isPresented: $showKeyboardHelp) {
-            Button("知道了", role: .cancel) { }
-        } message: {
-            Text("""
-            1. 打开「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」，选「注册助手」
-            2. 回到目标 App 的输入框，长按左下角地球键，切到「注册助手」
-            3. 键盘上方显示当前要填的字段，点蓝色按钮直接把内容插进去，并自动跳到下一项
-
-            键盘和 App 通过共享空间同步进度，两边停在同一项。
-            如果列表里看不到「注册助手」，说明这台机器没有为扩展建立共享空间，那就继续用上面的剪贴板模式。
-            """)
-        }
     }
 }

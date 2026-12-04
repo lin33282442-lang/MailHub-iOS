@@ -36,8 +36,8 @@ targets:
       base:
         PRODUCT_NAME: MailHub
         PRODUCT_BUNDLE_IDENTIFIER: com.zhuce.zc
-        MARKETING_VERSION: "2.13"
-        CURRENT_PROJECT_VERSION: "25"
+        MARKETING_VERSION: "2.14"
+        CURRENT_PROJECT_VERSION: "26"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "注册助手"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -46,12 +46,13 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         CODE_SIGN_ENTITLEMENTS: MailHub/MailHub.entitlements
-    dependencies:
-      - target: ZhuceKeyboard
-
     infoPlist:
       NSAppTransportSecurity:
         NSAllowsArbitraryLoads: true
+      LSApplicationQueriesSchemes:
+        - vinted
+        - com.vinted.Vinted
+        - vintedapp
       UIFileSharingEnabled: true
       LSSupportsOpeningDocumentsInPlace: true
       CFBundleDocumentTypes:
@@ -74,22 +75,3 @@ targets:
           LSItemContentTypes:
             - public.data
 
-  ZhuceKeyboard:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: Keyboard
-        excludes:
-          - "Info.plist"
-          - "*.entitlements"
-    settings:
-      base:
-        PRODUCT_NAME: ZhuceKeyboard
-        PRODUCT_BUNDLE_IDENTIFIER: com.zhuce.zc.keyboard
-        MARKETING_VERSION: "2.13"
-        CURRENT_PROJECT_VERSION: "25"
-        GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: Keyboard/Info.plist
-        CODE_SIGN_ENTITLEMENTS: Keyboard/Keyboard.entitlements
-        SWIFT_EMIT_LOC_STRINGS: NO
-        TARGETED_DEVICE_FAMILY: "1"
