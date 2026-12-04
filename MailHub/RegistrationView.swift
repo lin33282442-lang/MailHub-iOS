@@ -12,7 +12,6 @@ struct RegistrationView: View {
     @State private var showingSettings = false
     @State private var searchText = ""
     @State private var searchOpen = false
-    @State private var proxyOpen = false
     @FocusState private var searchFocused: Bool
 
     private var currentProfile: RegistrationProfile? {
@@ -113,7 +112,7 @@ struct RegistrationView: View {
                 Button {
                     Task { await store.refreshIP() }
                 } label: {
-                    Label("刷新 IP 链接（5 秒内 3 次）", systemImage: "network")
+                    Label("刷新 IP 链接", systemImage: "network")
                 }
                 Button {
                     store.exportImportSheet()
@@ -154,70 +153,62 @@ struct RegistrationView: View {
     // MARK: - 代理 / IP 面板（常驻首页，随时改随时刷）
 
     private var proxyPanel: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
+            // 第 1 行：IP
             HStack(spacing: 6) {
-                Image(systemName: "network")
-                    .font(.system(size: 10, weight: .semibold))
+                Text("IP")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
-
-                Text(proxyOpen ? "代理信息 / 刷新链接" : store.proxyInfo)
+                    .frame(width: 28, alignment: .leading)
+                TextField("host:端口:用户名:密码", text: $store.proxyInfo)
                     .font(.system(size: 11, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(Color(uiColor: .tertiarySystemGroupedBackground))
+                    .cornerRadius(6)
+            }
+
+            // 第 2 行：刷新链接
+            HStack(spacing: 6) {
+                Text("刷新")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .frame(width: 28, alignment: .leading)
+                TextField("IP 刷新链接", text: $store.refreshURL)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(Color(uiColor: .tertiarySystemGroupedBackground))
+                    .cornerRadius(6)
+            }
 
-                Spacer(minLength: 4)
-
-                Button {
-                    Task { await store.refreshIP() }
-                } label: {
-                    HStack(spacing: 3) {
-                        if store.refreshingIP {
-                            ProgressView().scaleEffect(0.5).frame(width: 12, height: 12)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        Text(store.refreshingIP ? "刷新中" : "刷新3次")
-                            .font(.system(size: 10, weight: .medium))
+            // 刷新行下面：手动点一次刷一次
+            Button {
+                Task { await store.refreshIP() }
+            } label: {
+                HStack(spacing: 4) {
+                    if store.refreshingIP {
+                        ProgressView().scaleEffect(0.55).frame(width: 13, height: 13)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .semibold))
                     }
+                    Text(store.refreshingIP ? "刷新中…" : "点击刷新")
+                        .font(.system(size: 11, weight: .semibold))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-                .disabled(store.refreshingIP)
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { proxyOpen.toggle() }
-                } label: {
-                    Image(systemName: proxyOpen ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(store.refreshingIP ? 0.35 : 0.16))
+                .cornerRadius(6)
             }
-
-            if proxyOpen {
-                VStack(alignment: .leading, spacing: 5) {
-                    TextField("代理信息：host:端口:用户名:密码", text: $store.proxyInfo)
-                        .font(.system(size: 11, design: .monospaced))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
-                        .background(Color(uiColor: .tertiarySystemGroupedBackground))
-                        .cornerRadius(6)
-
-                    TextField("IP 刷新链接", text: $store.refreshURL)
-                        .font(.system(size: 11, design: .monospaced))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
-                        .background(Color(uiColor: .tertiarySystemGroupedBackground))
-                        .cornerRadius(6)
-                }
-            }
+            .buttonStyle(.plain)
+            .disabled(store.refreshingIP)
 
             if !store.ipRefreshLog.isEmpty {
                 Text(store.ipRefreshLog)

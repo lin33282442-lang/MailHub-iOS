@@ -593,8 +593,8 @@ final class AppStore: ObservableObject {
         UserDefaults.standard.set(refreshURL, forKey: refreshURLKey)
     }
 
-    /// 5 秒内把刷新链接请求 3 次（默认 1.6 秒一次）
-    func refreshIP(times: Int = 3) async {
+    /// 请求刷新链接（默认点一次刷一次；传 times 可连刷）
+    func refreshIP(times: Int = 1) async {
         let link = refreshURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: link), url.scheme != nil else {
             await MainActor.run { self.ipRefreshLog = "刷新链接格式不对" }
@@ -610,6 +610,7 @@ final class AppStore: ObservableObject {
         var log = ""
         let count = max(times, 1)
         for i in 1...count {
+            let tag = count == 1 ? "" : "第 \(i) 次 · "
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
                                      timeoutInterval: 12)
             request.httpMethod = "GET"
@@ -618,9 +619,15 @@ final class AppStore: ObservableObject {
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let snippet = String(data: data.prefix(40), encoding: .utf8)?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                log += "第 \(i) 次 · HTTP \(code) \(snippet)\n"
+                if code == 429 {
+                    log += "\(tag)太频繁（HTTP 429），等几秒再点\n"
+                } else if (200..<300).contains(code) {
+                    log += "\(tag)成功 HTTP \(code) \(snippet)\n"
+                } else {
+                    log += "\(tag)HTTP \(code) \(snippet)\n"
+                }
             } catch {
-                log += "第 \(i) 次 · 失败：\(error.localizedDescription)\n"
+                log += "\(tag)失败：\(error.localizedDescription)\n"
             }
             await MainActor.run { self.ipRefreshLog = log }
             if i < count {

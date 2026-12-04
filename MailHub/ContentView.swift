@@ -472,7 +472,7 @@ struct SettingsView: View {
                     Button {
                         Task { await store.refreshIP() }
                     } label: {
-                        Label(store.refreshingIP ? "正在刷新…" : "立即刷新 3 次（5 秒内）",
+                        Label(store.refreshingIP ? "正在刷新…" : "立即刷新 IP",
                               systemImage: "network")
                     }
                     .disabled(store.refreshingIP)
