@@ -655,20 +655,50 @@ private struct PageCard: View {
         ProfileGenerator.nameParts(profile.name).joined(separator: " ")
     }
 
+    /// 整张卡片的全部资料，点标题一次性复制（标签：值，每行一条）
+    private var allFieldsText: String {
+        var rows: [String] = []
+        func add(_ label: String, _ value: String) {
+            let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !v.isEmpty else { return }
+            rows.append("\(label)：\(v)")
+        }
+        add("姓名", fullName)
+        add("店铺名", profile.storeName)
+        add("邮箱", profile.email)
+        add("密码", AppStore.registrationPassword)
+        add("邮编", profile.zip)
+        add("电话", profile.phone)
+        add("接码链接", profile.smsURL)
+        if AppStore.isRealCode(profile.mailCode) { add("邮箱验证码", profile.mailCode) }
+        if AppStore.isRealCode(profile.phoneCode) { add("手机验证码", profile.phoneCode) }
+        return rows.joined(separator: "\n")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                Text("注册资料\(profile.index)")
-                    .font(.system(size: 19, weight: .heavy))
                 Button {
-                    guard !fullName.isEmpty else { return }
-                    UIPasteboard.general.string = fullName
+                    let text = allFieldsText
+                    guard !text.isEmpty else { return }
+                    UIPasteboard.general.string = text
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     flashedName = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { flashedName = false }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { flashedName = false }
                 } label: {
-                    Image(systemName: flashedName ? "checkmark.circle.fill" : "doc.on.doc")
-                        .imageScale(.small)
-                        .foregroundStyle(flashedName ? .green : .blue)
+                    HStack(spacing: 6) {
+                        Text("注册资料\(profile.index)")
+                            .font(.system(size: 19, weight: .heavy))
+                        Image(systemName: flashedName ? "checkmark.circle.fill" : "doc.on.doc")
+                            .imageScale(.small)
+                            .foregroundStyle(flashedName ? .green : .blue)
+                        if flashedName {
+                            Text("已复制全部")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.green)
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 4)
