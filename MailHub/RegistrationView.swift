@@ -7,12 +7,17 @@ struct RegistrationView: View {
     @EnvironmentObject var store: AppStore
 
     @State private var page = 0
-    @State private var forward = true
     @State private var showingPicker = false
     @State private var showingSettings = false
     @State private var searchText = ""
     @State private var searchOpen = false
     @FocusState private var searchFocused: Bool
+
+    private var appVersion: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "v\(v)(\(b))"
+    }
 
     private var currentProfile: RegistrationProfile? {
         guard !store.profiles.isEmpty, page >= 0, page < store.profiles.count else { return nil }
@@ -142,7 +147,7 @@ struct RegistrationView: View {
             .controlSize(.small)
 
             Spacer(minLength: 4)
-            Text("\(store.profiles.count) 店铺")
+            Text("\(store.profiles.count) 店铺 · \(appVersion)")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -351,7 +356,6 @@ struct RegistrationView: View {
 
     private func jump(to p: RegistrationProfile) {
         guard let idx = store.profiles.firstIndex(where: { $0.id == p.id }) else { return }
-        forward = idx >= page
         page = idx
         searchOpen = false
         searchFocused = false
@@ -382,32 +386,36 @@ struct RegistrationView: View {
     // MARK: - 翻页区
 
     private var pageArea: some View {
+        // 卡片放进 ScrollView：资料多、键盘弹出、字号放大时也不会有内容压到
+        // 下方「上一页 / 下一页」按钮上
         GeometryReader { geo in
-            ZStack {
-                if let profile = currentProfile {
-                    PageCard(profile: profile)
-                        .id(profile.id)
-                        .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-                        .transition(.asymmetric(
-                            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-                            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)))
-                } else {
-                    emptyCard
-                        .frame(width: geo.size.width, height: geo.size.height)
+            ScrollView(.vertical, showsIndicators: false) {
+                Group {
+                    if let profile = currentProfile {
+                        PageCard(profile: profile)
+                            .id(profile.id)
+                    } else {
+                        emptyCard
+                            .frame(minHeight: max(geo.size.height - 8, 240))
+                    }
                 }
+                .frame(width: geo.size.width)
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
-        .animation(.spring(response: 0.33, dampingFraction: 0.86), value: page)
-        .gesture(
-            DragGesture(minimumDistance: 45)
+        // 横向拖动翻页，纵向留给滚动
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 30)
                 .onEnded { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
                     if value.translation.width < -50 { goNext() }
                     else if value.translation.width > 50 { goPrev() }
                 }
         )
+        .animation(.spring(response: 0.33, dampingFraction: 0.86), value: page)
     }
 
     private var emptyCard: some View {
@@ -424,7 +432,7 @@ struct RegistrationView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
         .padding()
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .cornerRadius(14)
@@ -465,13 +473,11 @@ struct RegistrationView: View {
 
     private func goNext() {
         guard page < store.profiles.count - 1 else { return }
-        forward = true
         page += 1
     }
 
     private func goPrev() {
         guard page > 0 else { return }
-        forward = false
         page -= 1
     }
 }
@@ -776,10 +782,9 @@ private struct PageCard: View {
                     onFetch: { await store.fetchPhoneCode(for: profile.id) }
                 )
             }
-            Spacer(minLength: 0)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, alignment: .top)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .cornerRadius(14)
         .overlay(

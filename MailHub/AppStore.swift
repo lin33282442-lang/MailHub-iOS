@@ -5,6 +5,7 @@ import Security
 private enum ProfileError: LocalizedError {
     case accountNotFound(String)
     case noCode
+    case noCodeDetail(String)
     case bodyUnreadable
     case noSMSLink
     case missingToken(String)
@@ -13,6 +14,7 @@ private enum ProfileError: LocalizedError {
         switch self {
         case .accountNotFound(let email): return "账号池里找不到 \(email)，请重新导入邮箱账号"
         case .noCode: return "最近邮件里未找到验证码"
+        case .noCodeDetail(let detail): return "最近邮件里未找到验证码（\(detail)）"
         case .bodyUnreadable: return "取到邮件但正文解码为空，请把「运行日志」截图反馈"
         case .noSMSLink: return "该店铺没有接码链接"
         case .missingToken(let email):
@@ -882,9 +884,9 @@ final class AppStore: ObservableObject {
                 let flat = sample.replacingOccurrences(of: "\n", with: " ")
                 appendLog("ℹ 正文样本：\(flat.prefix(140))")
             }
-            if mails.isEmpty { throw ProfileError.noCode }
+            if mails.isEmpty { throw ProfileError.noCodeDetail("一封都没取到") }
             if emptyBodies == mails.count { throw ProfileError.bodyUnreadable }
-            throw ProfileError.noCode
+            throw ProfileError.noCodeDetail("取到 \(mails.count) 封，正文非空 \(mails.count - emptyBodies) 封")
         }
         return first.code
     }
@@ -925,7 +927,12 @@ final class AppStore: ObservableObject {
             appendLog("✓ \(profile.email) 邮箱码 \(code)")
         } catch {
             var isNoCode = false
-            if let e = error as? ProfileError, case .noCode = e { isNoCode = true }
+            if let e = error as? ProfileError {
+                switch e {
+                case .noCode, .noCodeDetail: isNoCode = true
+                default: break
+                }
+            }
             await updateCode(id, mail: isNoCode ? "未收到" : "失败", phone: nil)
             await setNote(id, mail: true, Self.shortReason(error))
             appendLog("✗ \(profile.email) 邮箱码: \(error.localizedDescription)")

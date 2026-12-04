@@ -60,9 +60,13 @@ enum CodeExtractor {
     private static let standalone6 = #"(?<![0-9A-Za-z])(\d{6})(?![0-9A-Za-z])"#
     private static let standalone4 = #"(?<![0-9A-Za-z])(\d{4})(?![0-9A-Za-z])"#
 
-    /// 从最近的邮件往前找，返回所有可信候选（按邮件时间倒序）
+    /// 从邮件里找码。排序不是单纯按时间：
+    /// 主题写「验证/确认/验证码」的邮件优先，避免被后面那封「已添加手机号」之类的通知抢走。
     static func extract(from mails: [FetchedMail]) -> [CodeResult] {
         let sorted = mails.enumerated().sorted { a, b in
+            let sa = subjectScore(a.element.subject)
+            let sb = subjectScore(b.element.subject)
+            if sa != sb { return sa > sb }
             let da = parseDate(a.element.dateString)
             let db = parseDate(b.element.dateString)
             if let da = da, let db = db, da != db { return da > db }
@@ -83,6 +87,12 @@ enum CodeExtractor {
         return results
     }
 
+    private static func subjectScore(_ subject: String) -> Int {
+        if firstRange(keywordPattern, in: subject) != nil { return 3 }
+        if firstRange(subjectHintPattern, in: subject) != nil { return 2 }
+        return 0
+    }
+
     private static func extractOne(from body: String, subject: String) -> (value: String, context: String)? {
         var text = body.replacingOccurrences(of: "\r\n", with: "\n")
         text = text.replacingOccurrences(of: "\r", with: "\n")
@@ -96,26 +106,38 @@ enum CodeExtractor {
         // 1) 关键词 + 就近数字
         for pattern in nearDigitPatterns {
             if let hit = firstCapture(pattern, in: text),
-               isValidCode(hit.value), !looksLikeAddress(hit.context) {
+               isValidCode(hit.value), !looksLikeAddress(hit.context),
+               !looksLikeColor(hit.value, in: hit.context) {
                 return (hit.value, "关键词就近: \(hit.context)")
             }
         }
 
         // 2) 关键词附近最近的独立数字
         if let keywordRange = firstRange(keywordPattern, in: text),
-           let best = nearestDigit(to: keywordRange, in: text) {
-            return (best.value, "距关键词 \(best.distance) 字符")
+           let best = nearestDigit(to: keywordRange, in: text),
+           !looksLikeAddress(best.context),
+           !looksLikeColor(best.value, in: best.context) {
+            return (best.value, "距关键词 \(best.distance) 字符: \(best.context)")
         }
 
-        // 3) 独占一行的 6 位 / 4 位数字
+        // 3) 独占一行的 6 位 / 4 位数字（验证码邮件最常见）
         for pattern in [lineCode6, lineCode4] {
             if let hit = firstCapture(pattern, in: text),
-               isValidCode(hit.value), !looksLikeAddress(hit.context) {
+               isValidCode(hit.value), !looksLikeAddress(hit.context),
+               !looksLikeColor(hit.value, in: hit.context) {
                 return (hit.value, "独占一行: \(hit.context)")
             }
         }
 
-        // 4) 标题像验证/确认类邮件才做全文兜底，否则宁可不给码
+        // 4) 关键词离得远（HTML 被压平后「一句话…隔 200 字…验证码」很常见）
+        if let keywordRange = firstRange(keywordPattern, in: text),
+           let best = nearestDigit(to: keywordRange, in: text, maxDistance: 300),
+           !looksLikeAddress(best.context),
+           !looksLikeColor(best.value, in: best.context) {
+            return (best.value, "关键词 300 字内: \(best.context)")
+        }
+
+        // 5) 标题像验证/确认类邮件才做全文兜底，否则宁可不给码
         //    「Verify your email address」这种标题里没有 code，也要认
         let subjectHasKeyword = firstRange(keywordPattern, in: subject) != nil
         let subjectIsHint = subjectHasKeyword || firstRange(subjectHintPattern, in: subject) != nil
@@ -123,7 +145,8 @@ enum CodeExtractor {
         // 只有模糊提示（verify / confirm / 登录）时只认 6 位，4 位容易撞年份或订单尾号
         for pattern in (subjectHasKeyword ? [standalone6, standalone4] : [standalone6]) {
             if let hit = firstCapture(pattern, in: text),
-               isValidCode(hit.value), !looksLikeAddress(hit.context) {
+               isValidCode(hit.value), !looksLikeAddress(hit.context),
+               !looksLikeColor(hit.value, in: hit.context) {
                 return (hit.value, "标题含关键词: \(hit.context)")
             }
         }
@@ -176,6 +199,14 @@ enum CodeExtractor {
         return cut == text.endIndex ? text : String(text[..<cut])
     }
 
+    /// CSS 颜色值（#222222 / color:#666666）会被当成 6 位验证码，必须排除
+    private static func looksLikeColor(_ value: String, in context: String) -> Bool {
+        let lower = context.lowercased()
+        if lower.contains("#" + value) { return true }
+        if lower.range(of: "color\\s*:\\s*#?" + value, options: .regularExpression) != nil { return true }
+        return false
+    }
+
     private static func looksLikeAddress(_ context: String) -> Bool {
         let lower = context.lowercased()
         return addressMarkers.contains { lower.contains($0) }
@@ -200,13 +231,13 @@ enum CodeExtractor {
         return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))?.range
     }
 
-    /// 在关键词附近 30 字符内找距离最近的独立 4/6 位数字
-    private static func nearestDigit(to keyword: NSRange, in text: String)
-        -> (value: String, distance: Int)? {
+    /// 在关键词附近找距离最近的独立 4/6 位数字
+    private static func nearestDigit(to keyword: NSRange, in text: String, maxDistance: Int = 30)
+        -> (value: String, distance: Int, context: String)? {
         let pattern = #"(?<![0-9A-Za-z])(\d{6}|\d{4})(?![0-9A-Za-z])"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
-        var best: (String, Int)? = nil
+        var best: (String, Int, String)? = nil
         for m in matches {
             guard let r = Range(m.range(at: 1), in: text) else { continue }
             let value = String(text[r])
@@ -214,13 +245,13 @@ enum CodeExtractor {
             let center = m.range(at: 1).location
             let distance = min(abs(center - keyword.location),
                                abs(center - (keyword.location + keyword.length)))
-            guard distance <= 30 else { continue }
+            guard distance <= maxDistance else { continue }
             let ctx = context(around: m.range(at: 1), in: text)
             if looksLikeAddress(ctx) { continue }
-            if best == nil || distance < best!.1 { best = (value, distance) }
+            if best == nil || distance < best!.1 { best = (value, distance, ctx) }
         }
         guard let b = best else { return nil }
-        return (b.0, b.1)
+        return (b.0, b.1, b.2)
     }
 
     private static func context(around range: NSRange, in text: String) -> String {
