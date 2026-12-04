@@ -34,6 +34,7 @@ enum XLSXExporter {
             cells["L"] = refreshURL
 
             var remark = [p.storeName, p.email, p.phone]
+            if !p.zip.isEmpty { remark.append("邮编 " + p.zip) }
             if !p.smsURL.isEmpty { remark.append(p.smsURL) }
             cells["P"] = remark.filter { !$0.isEmpty }.joined(separator: "\n")
 

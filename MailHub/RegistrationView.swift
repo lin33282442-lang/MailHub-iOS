@@ -399,7 +399,7 @@ struct RegistrationView: View {
                 .font(.system(size: 34))
                 .foregroundStyle(.secondary)
             Text("还没有注册资料").font(.headline)
-            Text("点上方「选择资料文件」，一次选 2 个文件：\n邮箱账号 TXT、接码链接 TXT。\n按内容自动识别，导入后自动生成资料卡片并导出 xlsx。")
+            Text("点上方「选择资料文件」，一次选 2~3 个文件：\n邮箱账号 TXT、接码链接 TXT、（可选）邮编库 TXT。\n按内容自动识别，导入后自动生成资料卡片并导出 xlsx。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -676,6 +676,7 @@ private struct PageCard: View {
             CopyRow(label: "邮箱", value: profile.email, mono: true)
             CopyRow(label: "密码", value: AppStore.registrationPassword, mono: true)
             CopyRow(label: "电话", value: profile.phone)
+            CopyRow(label: "邮编", value: profile.zip)
             HStack(alignment: .top, spacing: 8) {
                 CodeBox(
                     title: "邮箱验证码",
