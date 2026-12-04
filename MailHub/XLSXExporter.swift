@@ -29,6 +29,7 @@ enum XLSXExporter {
             cells["C"] = accountPlatform
             cells["D"] = p.storeName
             cells["E"] = password
+            cells["H"] = p.smsURL          // 打开指定网址：只放接码链接，不再拼 vinted 跳转
             cells["I"] = "socks5"
             cells["J"] = proxy
             cells["L"] = refreshURL
@@ -102,10 +103,12 @@ enum XLSXExporter {
             cells["C"] = accountPlatform
             cells["D"] = p.storeName
             cells["E"] = password
+            cells["H"] = p.smsURL          // 打开指定网址：只放接码链接，不再拼 vinted 跳转
             cells["I"] = "socks5"
             cells["J"] = proxy
             cells["L"] = refreshURL
             var remark = [p.storeName, p.email, p.phone]
+            if !p.zip.isEmpty { remark.append("邮编 " + p.zip) }
             if !p.smsURL.isEmpty { remark.append(p.smsURL) }
             cells["P"] = remark.filter { !$0.isEmpty }.joined(separator: "\n")
             rows.append((4 + offset, cells, [7, 15]))
