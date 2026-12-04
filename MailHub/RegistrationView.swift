@@ -611,7 +611,10 @@ private struct CodeBox: View {
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(height: 13, alignment: .leading)
 
+            // 验证码 / 未提取：固定 24 高，转圈时也不会把卡片撑高
             Button {
                 guard isReal else { return }
                 UIPasteboard.general.string = code
@@ -637,6 +640,7 @@ private struct CodeBox: View {
                     }
                     Spacer(minLength: 0)
                 }
+                .frame(height: 24)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -651,27 +655,30 @@ private struct CodeBox: View {
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
+                .frame(height: 22)
             }
             .buttonStyle(.bordered)
             .controlSize(.mini)
             .disabled(loading)
 
-            if !isReal, !note.isEmpty {
-                Button {
-                    UIPasteboard.general.string = note
-                } label: {
-                    Text(note)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.red.opacity(0.85))
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.plain)
+            // 备注始终占两行位置：空着也留白，两个框永远一样高、点取码也不变高
+            Button {
+                guard !note.isEmpty, !isReal else { return }
+                UIPasteboard.general.string = note
+            } label: {
+                Text(note.isEmpty ? " " : note)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.red.opacity(0.85))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .topLeading)
+                    .opacity(note.isEmpty || isReal ? 0 : 1)
             }
+            .buttonStyle(.plain)
+            .disabled(note.isEmpty || isReal)
         }
         .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(isReal ? Color.green.opacity(0.10) : Color.secondary.opacity(0.07))
         .cornerRadius(8)
     }
