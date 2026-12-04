@@ -580,6 +580,8 @@ private struct CodeBox: View {
     let title: String
     let action: String
     let code: String
+    /// 失败原因（空串表示没有），点一下可复制
+    var note: String = ""
     let loading: Bool
     let onFetch: () async -> Void
     @State private var flashed = false
@@ -636,6 +638,20 @@ private struct CodeBox: View {
             .buttonStyle(.bordered)
             .controlSize(.mini)
             .disabled(loading)
+
+            if !isReal, !note.isEmpty {
+                Button {
+                    UIPasteboard.general.string = note
+                } label: {
+                    Text(note)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.red.opacity(0.85))
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -723,6 +739,7 @@ private struct PageCard: View {
                     title: "邮箱验证码",
                     action: "取邮箱码",
                     code: profile.mailCode,
+                    note: store.note(for: profile.id, mail: true),
                     loading: store.busyMailCodes.contains(profile.id),
                     onFetch: { await store.fetchMailCode(for: profile.id) }
                 )
@@ -730,6 +747,7 @@ private struct PageCard: View {
                     title: "手机验证码",
                     action: "取手机码",
                     code: profile.phoneCode,
+                    note: store.note(for: profile.id, mail: false),
                     loading: store.busyPhoneCodes.contains(profile.id),
                     onFetch: { await store.fetchPhoneCode(for: profile.id) }
                 )

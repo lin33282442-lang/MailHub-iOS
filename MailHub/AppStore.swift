@@ -6,12 +6,15 @@ private enum ProfileError: LocalizedError {
     case accountNotFound(String)
     case noCode
     case noSMSLink
+    case missingToken(String)
 
     var errorDescription: String? {
         switch self {
         case .accountNotFound(let email): return "账号池里找不到 \(email)，请重新导入邮箱账号"
         case .noCode: return "最近邮件里未找到验证码"
         case .noSMSLink: return "该店铺没有接码链接"
+        case .missingToken(let email):
+            return "\(email) 没有 OAuth 令牌：微软已停用邮箱密码登录，导入文件要带第 3、4 段（client_id 与 refresh_token）"
         }
     }
 }
@@ -55,6 +58,8 @@ final class AppStore: ObservableObject {
     @Published var zipCodes: [String] = []
     @Published var busyMailCodes: Set<UUID> = []
     @Published var busyPhoneCodes: Set<UUID> = []
+    /// 取码失败的具体原因（key: "uuid|mail" / "uuid|phone"），直接显示在卡片上
+    @Published var codeNotes: [String: String] = [:]
 
     /// 代理信息（host:port:用户名:密码），导出时写进「代理信息」列
     @Published var proxyInfo = "207.246.85.39:21288:HZI718223625:IeBSdDYL6U9j"
@@ -72,6 +77,7 @@ final class AppStore: ObservableObject {
     private let profilesKey = "mailhub.profiles.v1"
     private let phoneLinksKey = "mailhub.phonelinks.v1"
     private let zipCodesKey = "mailhub.zipcodes.v1"
+    private let codeNotesKey = "mailhub.codenotes.v1"
     private let proxyKey = "mailhub.proxy.v1"
     private let refreshURLKey = "mailhub.refreshurl.v1"
     private let service = "com.mailhub.credentials"
@@ -490,6 +496,47 @@ final class AppStore: ObservableObject {
            let v = try? JSONDecoder().decode([String].self, from: d) { zipCodes = v }
         // 没有自备邮编库就用 App 内置的美国邮编（510 个），随机不重复分配
         if zipCodes.isEmpty { zipCodes = Self.builtinZips }
+        if let d = UserDefaults.standard.data(forKey: codeNotesKey),
+           let v = try? JSONDecoder().decode([String: String].self, from: d) { codeNotes = v }
+    }
+
+    // MARK: - 取码失败原因
+
+    static func noteKey(_ id: UUID, mail: Bool) -> String {
+        id.uuidString + "|" + (mail ? "mail" : "phone")
+    }
+
+    @MainActor
+    func note(for id: UUID, mail: Bool) -> String {
+        codeNotes[Self.noteKey(id, mail: mail)] ?? ""
+    }
+
+    @MainActor
+    private func setNote(_ id: UUID, mail: Bool, _ text: String) {
+        let key = Self.noteKey(id, mail: mail)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            guard codeNotes[key] != nil else { return }
+            codeNotes.removeValue(forKey: key)
+        } else {
+            guard codeNotes[key] != trimmed else { return }
+            codeNotes[key] = trimmed
+        }
+        if let d = try? JSONEncoder().encode(codeNotes) {
+            UserDefaults.standard.set(d, forKey: codeNotesKey)
+        }
+    }
+
+    /// 把错误压成一句能塞进卡片的话
+    private static func shortReason(_ error: Error) -> String {
+        var text = error.localizedDescription
+        for junk in ["The operation couldn’t be completed. ", "The operation couldn\u{2019}t be completed. ",
+                     "MailHub.", "错误 ", "Error Domain="] {
+            text = text.replacingOccurrences(of: junk, with: "")
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.count > 120 { text = String(text.prefix(120)) + "…" }
+        return text
     }
 
     /// 内置邮编库：Bundle 里的 zips_builtin.txt
@@ -747,6 +794,12 @@ final class AppStore: ObservableObject {
         }) else {
             throw ProfileError.accountNotFound(email)
         }
+        // 微软系邮箱早就不认密码登录了，缺令牌时先给一句人话，不白跑一轮超时
+        let microsoftHosts = ["outlook", "hotmail", "live.", "office365", "msn"]
+        let isMS = microsoftHosts.contains { account.host.lowercased().contains($0) }
+        if account.oauthToken.isEmpty && isMS {
+            throw ProfileError.missingToken(account.email)
+        }
         let mails = try await fetchMails(for: account, limit: 15)
         guard let first = CodeExtractor.extract(from: mails).first else {
             throw ProfileError.noCode
@@ -786,11 +839,13 @@ final class AppStore: ObservableObject {
         do {
             let code = try await mailCode(for: profile.email)
             await updateCode(id, mail: code, phone: nil)
+            await setNote(id, mail: true, "")
             appendLog("✓ \(profile.email) 邮箱码 \(code)")
         } catch {
             var isNoCode = false
             if let e = error as? ProfileError, case .noCode = e { isNoCode = true }
             await updateCode(id, mail: isNoCode ? "未收到" : "失败", phone: nil)
+            await setNote(id, mail: true, Self.shortReason(error))
             appendLog("✗ \(profile.email) 邮箱码: \(error.localizedDescription)")
         }
     }
@@ -799,6 +854,7 @@ final class AppStore: ObservableObject {
         guard let profile = await profileSnapshot(id) else { return }
         guard !profile.smsURL.isEmpty else {
             await updateCode(id, mail: nil, phone: "无链接")
+            await setNote(id, mail: false, ProfileError.noSMSLink.localizedDescription)
             appendLog("✗ \(profile.email) \(ProfileError.noSMSLink.localizedDescription)")
             return
         }
@@ -807,9 +863,11 @@ final class AppStore: ObservableObject {
         do {
             let result = try await SMSClient.result(for: profile.smsURL)
             await updateCode(id, mail: nil, phone: result.code)
+            await setNote(id, mail: false, "")
             appendLog("✓ \(profile.phone) 手机码 \(result.code)")
         } catch {
             await updateCode(id, mail: nil, phone: "失败")
+            await setNote(id, mail: false, Self.shortReason(error))
             appendLog("✗ \(profile.phone) 手机码失败: \(error.localizedDescription)")
         }
     }
@@ -946,10 +1004,21 @@ final class AppStore: ObservableObject {
         }
     }
 
-    // MARK: - Keychain（整包存储，密码与令牌分离）
+    // MARK: - 凭据存储（密码与令牌分离）
+    //
+    // TrollStore 装的是未签名包，没有 keychain-access-groups 权限，
+    // SecItemAdd 会静默返回 -34018（errSecMissingEntitlement）。
+    // 之前只写 Keychain，结果重启 App 后邮箱密码和 refresh_token 全部丢失，
+    // 表现就是「点取邮箱码一直失败」。
+    // 现在：UserDefaults（文件）为主，Keychain 作为额外备份，读取时文件优先。
+
+    private func secretFileKey(_ key: String) -> String { "mailhub.secret." + key }
 
     private func saveSecretMap(_ map: [String: String], for key: String) {
         guard let data = try? JSONEncoder().encode(map) else { return }
+        // 1) 落盘（可靠）
+        UserDefaults.standard.set(data, forKey: secretFileKey(key))
+        // 2) Keychain 尽量也存一份（有权限时更安全，失败不影响功能）
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -964,6 +1033,13 @@ final class AppStore: ObservableObject {
     }
 
     private func readSecretMap(for key: String) -> [String: String] {
+        // 文件优先
+        if let data = UserDefaults.standard.data(forKey: secretFileKey(key)),
+           let map = try? JSONDecoder().decode([String: String].self, from: data),
+           !map.isEmpty {
+            return map
+        }
+        // 兼容旧版只存在 Keychain 的数据
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -977,6 +1053,8 @@ final class AppStore: ObservableObject {
               let map = try? JSONDecoder().decode([String: String].self, from: data) else {
             return [:]
         }
+        // 读到旧数据就顺手迁到文件，下次不用再问 Keychain
+        UserDefaults.standard.set(data, forKey: secretFileKey(key))
         return map
     }
 }
