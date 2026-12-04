@@ -56,15 +56,31 @@ final class AppStore: ObservableObject {
     @Published var busyMailCodes: Set<UUID> = []
     @Published var busyPhoneCodes: Set<UUID> = []
 
+    /// 代理信息（host:port:用户名:密码），导出时写进「代理信息」列
+    @Published var proxyInfo = "207.246.85.39:21288:HZI718223625:IeBSdDYL6U9j"
+    /// IP 刷新链接，导出时写进「刷新URL」列
+    @Published var refreshURL = "https://i.fxdx.in/actionlinks/do/changeip/WXXCrG4gRV6aQTvQUYJ0oA"
+    @Published var refreshingIP = false
+    @Published var ipRefreshLog = ""
+    /// 最近一次导出的 xlsx 路径
+    @Published var exportURL: URL?
+
+    /// 注册统一密码，不再记录每个邮箱的原始密码
+    static let registrationPassword = "lqh100922"
+
     private let accountsKey = "mailhub.accounts.v1"
     private let profilesKey = "mailhub.profiles.v1"
     private let phoneLinksKey = "mailhub.phonelinks.v1"
     private let zipCodesKey = "mailhub.zipcodes.v1"
+    private let proxyKey = "mailhub.proxy.v1"
+    private let refreshURLKey = "mailhub.refreshurl.v1"
     private let service = "com.mailhub.credentials"
 
     init() {
         loadAccounts()
         loadProfileData()
+        if let p = UserDefaults.standard.string(forKey: proxyKey), !p.isEmpty { proxyInfo = p }
+        if let r = UserDefaults.standard.string(forKey: refreshURLKey), !r.isEmpty { refreshURL = r }
         // 检测旧版导入的账号（有 refresh_token 但缺 client_id），需重新导入才能认证
         let legacy = accounts.filter { !$0.oauthToken.isEmpty && $0.clientId.isEmpty }
         if !legacy.isEmpty {
@@ -566,7 +582,82 @@ final class AppStore: ObservableObject {
         }
         profiles = built
         saveProfiles()
-        appendLog("已生成 \(built.count) 个店铺资料（邮箱 \(accounts.count) / 接码 \(phoneLinks.count) / 邮编 \(zipCodes.count)）")
+        appendLog("已生成 \(built.count) 个店铺资料（邮箱 \(accounts.count) / 接码 \(phoneLinks.count)）")
+        exportImportSheet()
+    }
+
+    // MARK: - 代理设置 / 导出导入表
+
+    func saveSettings() {
+        UserDefaults.standard.set(proxyInfo, forKey: proxyKey)
+        UserDefaults.standard.set(refreshURL, forKey: refreshURLKey)
+    }
+
+    /// 5 秒内把刷新链接请求 3 次（默认 1.6 秒一次）
+    func refreshIP(times: Int = 3) async {
+        let link = refreshURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: link), url.scheme != nil else {
+            await MainActor.run { self.ipRefreshLog = "刷新链接格式不对" }
+            return
+        }
+        await MainActor.run {
+            self.refreshingIP = true
+            self.ipRefreshLog = ""
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 12
+        let session = URLSession(configuration: config)
+        var log = ""
+        let count = max(times, 1)
+        for i in 1...count {
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+                                     timeoutInterval: 12)
+            request.httpMethod = "GET"
+            do {
+                let (data, response) = try await session.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let snippet = String(data: data.prefix(40), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                log += "第 \(i) 次 · HTTP \(code) \(snippet)\n"
+            } catch {
+                log += "第 \(i) 次 · 失败：\(error.localizedDescription)\n"
+            }
+            await MainActor.run { self.ipRefreshLog = log }
+            if i < count {
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+            }
+        }
+        await MainActor.run {
+            self.refreshingIP = false
+            self.appendLog("已请求刷新 IP 链接 \(count) 次")
+        }
+    }
+
+    /// 按「导入窗口模版」格式导出 xlsx，写到 App 的 Documents，可分享/可用文件 App 取走
+    @discardableResult
+    func exportImportSheet() -> URL? {
+        guard !profiles.isEmpty else {
+            appendLog("没有资料可导出")
+            return nil
+        }
+        let data = XLSXExporter.make(profiles: profiles,
+                                     proxy: proxyInfo.trimmingCharacters(in: .whitespacesAndNewlines),
+                                     refreshURL: refreshURL.trimmingCharacters(in: .whitespacesAndNewlines),
+                                     password: AppStore.registrationPassword)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmm"
+        let name = "注册资料_\(formatter.string(from: Date())).xlsx"
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let url = dir.appendingPathComponent(name)
+        do {
+            try data.write(to: url, options: .atomic)
+            exportURL = url
+            appendLog("✓ 已导出 \(name)（\(profiles.count) 行）")
+            return url
+        } catch {
+            appendLog("✗ 导出失败：\(error.localizedDescription)")
+            return nil
+        }
     }
 
     func clearProfiles() {

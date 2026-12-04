@@ -78,7 +78,7 @@ struct RegistrationView: View {
             .controlSize(.small)
 
             Menu {
-                Text("邮箱 \(store.accounts.count) · 接码 \(store.phoneLinks.count) · 邮编 \(store.zipCodes.count)")
+                Text("邮箱 \(store.accounts.count) · 接码 \(store.phoneLinks.count)")
                     .font(.caption)
                 Divider()
                 Button {
@@ -108,6 +108,21 @@ struct RegistrationView: View {
                 } label: {
                     Label("提取全部手机验证码", systemImage: "message.badge.fill")
                 }
+                Button {
+                    Task { await store.refreshIP() }
+                } label: {
+                    Label("刷新 IP 链接（5 秒内 3 次）", systemImage: "network")
+                }
+                Button {
+                    store.exportImportSheet()
+                } label: {
+                    Label("重新导出导入表格", systemImage: "square.and.arrow.down")
+                }
+                if let url = store.exportURL {
+                    ShareLink(item: url) {
+                        Label("分享导入表格 (xlsx)", systemImage: "tablecells")
+                    }
+                }
                 Divider()
                 Button {
                     showingSettings = true
@@ -124,6 +139,19 @@ struct RegistrationView: View {
                 Label("更多", systemImage: "ellipsis.circle").font(.caption)
             }
             .controlSize(.small)
+
+            Button {
+                Task { await store.refreshIP() }
+            } label: {
+                if store.refreshingIP {
+                    ProgressView().scaleEffect(0.6).frame(width: 26)
+                } else {
+                    Label("换IP", systemImage: "network").font(.caption)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(store.refreshingIP)
 
             Spacer(minLength: 4)
             Text("\(store.profiles.count) 店铺")
@@ -306,7 +334,7 @@ struct RegistrationView: View {
                 .font(.system(size: 34))
                 .foregroundStyle(.secondary)
             Text("还没有注册资料").font(.headline)
-            Text("点上方「选择资料文件」，一次选 3 个文件：\n邮箱账号 TXT、接码链接 TXT、邮编库 TXT。\n按内容自动识别，导入后自动生成资料卡片。")
+            Text("点上方「选择资料文件」，一次选 2 个文件：\n邮箱账号 TXT、接码链接 TXT。\n按内容自动识别，导入后自动生成资料卡片并导出 xlsx。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -567,7 +595,7 @@ private struct PageCard: View {
                     .padding(.vertical, 2)
                     .background(Color.secondary.opacity(0.12))
                     .cornerRadius(5)
-                CopyableHeadline(text: profile.email, mono: true)
+                CopyableHeadline(text: ProfileGenerator.nameParts(profile.name).joined(separator: " "))
                 Spacer(minLength: 4)
                 if AppStore.isRealCode(profile.mailCode) {
                     Image(systemName: "envelope.badge.fill")
@@ -579,10 +607,9 @@ private struct PageCard: View {
                 }
             }
             Divider()
-            NameRows(name: profile.name)
             CopyRow(label: "店铺名", value: profile.storeName)
-            CopyRow(label: "邮箱密码", value: store.password(for: profile.email))
-            CopyRow(label: "邮编", value: profile.zip)
+            CopyRow(label: "邮箱", value: profile.email, mono: true)
+            CopyRow(label: "密码", value: AppStore.registrationPassword, mono: true)
             CopyRow(label: "电话", value: profile.phone)
             HStack(alignment: .top, spacing: 8) {
                 CodeBox(

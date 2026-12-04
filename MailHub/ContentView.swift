@@ -460,6 +460,28 @@ struct SettingsView: View {
                         }
                     }
                 }
+                Section("代理 IP") {
+                    TextField("代理信息：host:端口:用户名:密码", text: $store.proxyInfo)
+                        .font(.system(size: 12, design: .monospaced))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("IP 刷新链接", text: $store.refreshURL)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button {
+                        Task { await store.refreshIP() }
+                    } label: {
+                        Label(store.refreshingIP ? "正在刷新…" : "立即刷新 3 次（5 秒内）",
+                              systemImage: "network")
+                    }
+                    .disabled(store.refreshingIP)
+                    if !store.ipRefreshLog.isEmpty {
+                        Text(store.ipRefreshLog)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Section("批量操作") {
                     Button {
                         Task { await store.checkAllAccounts() }
@@ -468,6 +490,19 @@ struct SettingsView: View {
                     }
                 }
                 Section("导出") {
+                    Button {
+                        store.exportImportSheet()
+                    } label: {
+                        Label("生成导入表格 (xlsx)", systemImage: "tablecells")
+                    }
+                    if let url = store.exportURL {
+                        ShareLink(item: url) {
+                            Label("分享最近导出的表格", systemImage: "square.and.arrow.up")
+                        }
+                        Text(url.lastPathComponent)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                     ShareLink(item: store.exportCSV(), subject: Text("邮箱助手导出")) {
                         Label("导出邮件清单 CSV", systemImage: "square.and.arrow.up")
                     }
@@ -484,12 +519,14 @@ struct SettingsView: View {
                         .textSelection(.enabled)
                 }
                 Section("关于") {
-                    Text("MailHub v1.0 · iOS 16.0+ · 通过 TrollStore 安装")
+                    Text("注册助手 v1.4 · iOS 16.0+ · 通过 TrollStore 安装")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("设置")
+            .onChange(of: store.proxyInfo) { _ in store.saveSettings() }
+            .onChange(of: store.refreshURL) { _ in store.saveSettings() }
         }
     }
 }
