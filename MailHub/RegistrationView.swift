@@ -649,18 +649,28 @@ private struct CodeBox: View {
 private struct PageCard: View {
     @EnvironmentObject var store: AppStore
     let profile: RegistrationProfile
+    @State private var flashedName = false
+
+    private var fullName: String {
+        ProfileGenerator.nameParts(profile.name).joined(separator: " ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                Text("#\(profile.index)")
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.secondary.opacity(0.12))
-                    .cornerRadius(5)
-                CopyableHeadline(text: ProfileGenerator.nameParts(profile.name).joined(separator: " "))
+                Text("注册资料\(profile.index)")
+                    .font(.system(size: 17, weight: .bold))
+                Button {
+                    guard !fullName.isEmpty else { return }
+                    UIPasteboard.general.string = fullName
+                    flashedName = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { flashedName = false }
+                } label: {
+                    Image(systemName: flashedName ? "checkmark.circle.fill" : "doc.on.doc")
+                        .imageScale(.small)
+                        .foregroundStyle(flashedName ? .green : .blue)
+                }
+                .buttonStyle(.plain)
                 Spacer(minLength: 4)
                 if AppStore.isRealCode(profile.mailCode) {
                     Image(systemName: "envelope.badge.fill")
@@ -672,11 +682,12 @@ private struct PageCard: View {
                 }
             }
             Divider()
+            CopyRow(label: "姓名", value: fullName)
             CopyRow(label: "店铺名", value: profile.storeName)
             CopyRow(label: "邮箱", value: profile.email, mono: true)
             CopyRow(label: "密码", value: AppStore.registrationPassword, mono: true)
-            CopyRow(label: "电话", value: profile.phone)
             CopyRow(label: "邮编", value: profile.zip)
+            CopyRow(label: "电话", value: profile.phone)
             HStack(alignment: .top, spacing: 8) {
                 CodeBox(
                     title: "邮箱验证码",
