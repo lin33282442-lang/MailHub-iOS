@@ -1081,6 +1081,10 @@ final class AppStore: ObservableObject {
     @Published var pasteProfileID: UUID?
     /// 最后一项也复制完
     @Published var pasteFinished = false
+    /// 队列标题，键盘顶栏显示用（如「注册资料3」）
+    @Published var pasteTitle = ""
+    /// App Group 是否可用；不可用时键盘读不到数据，界面要提示改用剪贴板
+    @Published var pasteSharedOK = true
 
     /// 当前该项粘的是什么
     var pasteCurrent: PasteItem? {
@@ -1105,9 +1109,12 @@ final class AppStore: ObservableObject {
         pasteProfileID = profile.id
         pasteItems = items
         pasteFinished = false
+        pasteTitle = "注册资料\(profile.index)"
+        pasteSharedOK = PasteSharedStore.available
         copyPasteItem(at: 0)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        appendLog("→ 连续粘贴：注册资料\(profile.index) 共 \(items.count) 项")
+        appendLog("→ 连续粘贴：\(pasteTitle) 共 \(items.count) 项"
+                  + (pasteSharedOK ? "（已同步到键盘）" : "（键盘共享不可用，只能用剪贴板）"))
     }
 
     @MainActor
@@ -1116,6 +1123,7 @@ final class AppStore: ObservableObject {
         pasteIndex = index
         pasteFinished = false
         UIPasteboard.general.string = pasteItems[index].value
+        syncPasteQueueToKeyboard(index: index)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
@@ -1127,6 +1135,7 @@ final class AppStore: ObservableObject {
             copyPasteItem(at: pasteIndex + 1)
         } else {
             pasteFinished = true
+            syncPasteQueueToKeyboard(index: pasteItems.count)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
     }
@@ -1135,6 +1144,14 @@ final class AppStore: ObservableObject {
     func pastePrev() {
         guard pasteIndex > 0 else { return }
         copyPasteItem(at: pasteIndex - 1)
+    }
+
+    /// 把队列和进度写进 App Group，键盘那边立刻能读到
+    @MainActor
+    private func syncPasteQueueToKeyboard(index: Int) {
+        guard !pasteItems.isEmpty else { return }
+        PasteSharedStore.publish(items: pasteItems, index: index, title: pasteTitle)
+        pasteSharedOK = PasteSharedStore.available
     }
 
     /// 退出连续粘贴（剪贴板里最后一项保留，方便继续粘贴）

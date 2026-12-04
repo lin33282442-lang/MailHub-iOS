@@ -51,8 +51,20 @@ jobs:
           mkdir -p "$STAGE"
           cp -R "$APP" "$STAGE/MailHub.app"
 
-          # ad-hoc 签名（替代开发者账号签名），TrollStore 可直接安装
-          ldid -S "$STAGE/MailHub.app/MailHub"
+          # ad-hoc 签名（替代开发者账号签名），TrollStore 可直接安装。
+          # 必须带 entitlements：键盘扩展要靠 App Group 读主 App 写的队列。
+          ldid -S"$GITHUB_WORKSPACE/MailHub/MailHub.entitlements" "$STAGE/MailHub.app/MailHub"
+
+          if [ -d "$STAGE/MailHub.app/PlugIns" ]; then
+            for APPEX in "$STAGE/MailHub.app/PlugIns/"*.appex; do
+              [ -e "$APPEX" ] || continue
+              NAME=$(basename "$APPEX" .appex)
+              echo "签名扩展: $NAME"
+              ldid -S"$GITHUB_WORKSPACE/Keyboard/Keyboard.entitlements" "$APPEX/$NAME"
+            done
+          fi
+
+          ls -R "$STAGE/MailHub.app/PlugIns" 2>/dev/null || true
 
           cd "$RUNNER_TEMP/ipa"
           zip -qry "$GITHUB_WORKSPACE/MailHub.ipa" Payload

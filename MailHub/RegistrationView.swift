@@ -696,6 +696,7 @@ private struct PageCard: View {
     @EnvironmentObject var store: AppStore
     let profile: RegistrationProfile
     @State private var flashedName = false
+    @State private var showKeyboardHelp = false
 
     private var fullName: String {
         ProfileGenerator.nameParts(profile.name).joined(separator: " ")
@@ -822,6 +823,25 @@ private struct PageCard: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
+
+                Button {
+                    showKeyboardHelp = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "keyboard")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(store.pasteSharedOK
+                             ? "不想切回来？用「注册助手」键盘直接插入"
+                             : "键盘数据没同步上，只能用剪贴板")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(store.pasteSharedOK ? Color.blue : Color.orange)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
             .padding(9)
             .background(Color(uiColor: .tertiarySystemGroupedBackground))
@@ -919,5 +939,17 @@ private struct PageCard: View {
                 .stroke(Color.secondary.opacity(0.15), lineWidth: 0.5)
         )
         .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
+        .alert("用键盘填，不用切回来", isPresented: $showKeyboardHelp) {
+            Button("知道了", role: .cancel) { }
+        } message: {
+            Text("""
+            1. 打开「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」，选「注册助手」
+            2. 回到目标 App 的输入框，长按左下角地球键，切到「注册助手」
+            3. 键盘上方显示当前要填的字段，点蓝色按钮直接把内容插进去，并自动跳到下一项
+
+            键盘和 App 通过共享空间同步进度，两边停在同一项。
+            如果列表里看不到「注册助手」，说明这台机器没有为扩展建立共享空间，那就继续用上面的剪贴板模式。
+            """)
+        }
     }
 }
