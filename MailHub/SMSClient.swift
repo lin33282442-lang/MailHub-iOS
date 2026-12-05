@@ -16,20 +16,115 @@ enum SMSError: LocalizedError {
     }
 }
 
-struct SMSResult {
-    let code: String       // 提取到的验证码；无短信时为 "暂无短信"
-    let raw: String        // 原始文本（用于日志）
-    let hasCode: Bool
+/// 一次取码尝试的结果分类
+enum SMSPhase {
+    case code(String)      // 拿到验证码
+    case noSMS            // 接口正常，但短信还没到（"暂无短信"）
+    case limited          // 接码平台限流（请求太频繁）
+    case unparsed(String) // 有内容但没识别出验证码 / 链接失效，原文带回日志
 }
 
-/// 接码链接：GET 返回纯文本短信内容，从中提取手机验证码。
-/// 规则复刻自参考工具 extract_sms_code：关键词就近 → 关键词邻域混合码 → 独立 6 位 → 独立 4~8 位。
+struct SMSFetch {
+    let phase: SMSPhase
+    let raw: String
+    let tries: Int
+    let waited: TimeInterval
+}
+
+/// 接码链接：GET 返回纯文本短信内容（形如「【Vinted【US】】你的验证码是 123456」，
+/// 没收到时返回「暂无短信，到期时间：…」）。
+///
+/// 取不到码的两个真实原因，这里都处理了：
+/// 1) 短信比手速慢——码晚到几十秒很正常，所以改成「边等边重试」，出码立刻返回；
+/// 2) 点太勤会被平台限流——识别到「频繁 / too many / 429」就退避，并明确提示等多久。
 enum SMSClient {
 
-    static func result(for urlString: String) async throws -> SMSResult {
-        let raw = try await fetchText(urlString)
-        let code = extractCode(from: raw)
-        return SMSResult(code: code ?? "暂无短信", raw: raw, hasCode: code != nil)
+    /// 轮询取码：默认最多等 45 秒，每 6 秒看一次，出码即返回
+    static func poll(urlString: String,
+                     maxWait: TimeInterval = 45,
+                     interval: TimeInterval = 6,
+                     onProgress: ((String) -> Void)? = nil) async -> SMSFetch {
+        let start = Date()
+        var tries = 0
+        var lastRaw = ""
+        var lastPhase: SMSPhase = .noSMS
+        var limitedHits = 0
+
+        while Date().timeIntervalSince(start) < maxWait {
+            tries += 1
+            let elapsed = Int(Date().timeIntervalSince(start))
+            onProgress?(tries == 1 ? "正在取码…" : "等待短信…已等 \(elapsed) 秒")
+
+            do {
+                let raw = try await fetchText(urlString)
+                lastRaw = raw
+                switch classify(raw) {
+                case .code(let c):
+                    return SMSFetch(phase: .code(c), raw: raw, tries: tries,
+                                    waited: Date().timeIntervalSince(start))
+                case .limited:
+                    limitedHits += 1
+                    lastPhase = .limited
+                    // 连撞两次限流就收手，别把链接拖进更长的冷却
+                    if limitedHits >= 2 {
+                        return SMSFetch(phase: .limited, raw: raw, tries: tries,
+                                        waited: Date().timeIntervalSince(start))
+                    }
+                    try? await Task.sleep(nanoseconds: UInt64(interval * 2 * 1_000_000_000))
+                    continue
+                case .noSMS:
+                    lastPhase = .noSMS
+                case .unparsed(let text):
+                    // 有返回但解析不出来：格式变了或链接失效，直接返回让用户看日志
+                    return SMSFetch(phase: .unparsed(text), raw: raw, tries: tries,
+                                    waited: Date().timeIntervalSince(start))
+                }
+            } catch {
+                if case SMSError.http(let code, let body) = error {
+                    lastRaw = body
+                    if code == 429 {
+                        limitedHits += 1
+                        lastPhase = .limited
+                        if limitedHits >= 2 {
+                            return SMSFetch(phase: lastPhase, raw: body, tries: tries,
+                                            waited: Date().timeIntervalSince(start))
+                        }
+                    } else if code == 403 {
+                        // Cloudflare 挑战页：重试也不会变，直接报出来
+                        return SMSFetch(phase: .unparsed("HTTP 403（被 Cloudflare 拦了）"),
+                                        raw: body, tries: tries,
+                                        waited: Date().timeIntervalSince(start))
+                    } else {
+                        lastPhase = .unparsed("HTTP \(code) \(String(body.prefix(120)))")
+                    }
+                } else if case SMSError.empty = error {
+                    lastPhase = .noSMS
+                } else {
+                    lastPhase = .unparsed("网络错误：\(error.localizedDescription)")
+                }
+            }
+
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+        }
+
+        return SMSFetch(phase: lastPhase, raw: lastRaw, tries: tries,
+                        waited: Date().timeIntervalSince(start))
+    }
+
+    static func classify(_ text: String) -> SMSPhase {
+        if let code = extractCode(from: text) { return .code(code) }
+        let lower = text.lowercased()
+        if text.contains("暂无短信") || text.contains("未收到")
+            || lower.contains("no sms") || lower.contains("no message")
+            || lower.contains("waiting") || lower.contains("not received") {
+            return .noSMS
+        }
+        if text.contains("频繁") || lower.contains("too frequent")
+            || lower.contains("too many") || lower.contains("rate limit") {
+            return .limited
+        }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .noSMS }
+        return .unparsed(text)
     }
 
     static func fetchText(_ urlString: String) async throws -> String {
@@ -37,8 +132,13 @@ enum SMSClient {
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         request.httpMethod = "GET"
-        request.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", forHTTPHeaderField: "User-Agent")
-        request.setValue("*/*", forHTTPHeaderField: "Accept")
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+                         forHTTPHeaderField: "User-Agent")
+        request.setValue("text/plain,text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+                         forHTTPHeaderField: "Accept")
+        request.setValue("en-US,en;q=0.9,zh-CN;q=0.8", forHTTPHeaderField: "Accept-Language")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
 
         let data: Data
         let response: URLResponse
@@ -69,16 +169,25 @@ enum SMSClient {
 
     // MARK: - 短信验证码提取
 
-    static func extractCode(from text: String) -> String? {
+    /// 从接口原文里抠出验证码。顺序：关键词在前 → 关键词在后 → 混合码 → 独立 6 位 → 独立 4~8 位。
+    /// 先剥 HTML 标签、解实体，避免 `<b>123456</b>` 这种写法把数字粘在标签上。
+    static func extractCode(from raw: String) -> String? {
+        let text = plainText(raw)
         guard !text.isEmpty else { return nil }
 
-        // 1) 关键词 + 就近 4~8 位数字（最可靠）
+        // 1) 关键词在前：code is 123456 / 验证码：123456
         let kwDigit = #"(?i)(?:verification\s*code|security\s*code|confirmation\s*code|login\s*code|one[\s\-]*time\s*(?:code|password)|your\s*code|code\s*(?:is|:|：)|otp|passcode|pin|g-?code|验证码|校验码|动态码|确认码|验证碼)[^0-9A-Za-z]{0,20}([0-9]{4,8})"#
         for value in captures(kwDigit, in: text) where isValidCode(value) {
             return value
         }
 
-        // 2) 关键词前后 25 字符内的字母数字混合码（必须同时含数字和字母）
+        // 2) 关键词在后：123456 is your Vinted verification code（Vinted 短信就是这种语序）
+        let digitKw = #"(?<![0-9A-Za-z])([0-9]{4,8})(?![0-9A-Za-z])[^0-9A-Za-z]{0,25}(?:verification\s*code|security\s*code|is\s+your|one[\s\-]*time|otp|验证码|校验码|动态码)"#
+        for value in captures(digitKw, in: text) where isValidCode(value) {
+            return value
+        }
+
+        // 3) 关键词前后 25 字符内的字母数字混合码（必须同时含数字和字母）
         let kw = #"(?i)(验证码|校验码|动态码|确认码|验证|code|otp|pin|passcode)"#
         if let regex = try? NSRegularExpression(pattern: kw) {
             let ns = text as NSString
@@ -95,17 +204,39 @@ enum SMSClient {
             }
         }
 
-        // 3) 独立 6 位数字优先
+        // 4) 独立 6 位数字优先
         for value in captures(#"(?<![0-9A-Za-z])([0-9]{6})(?![0-9A-Za-z])"#, in: text)
             where isValidCode(value) {
             return value
         }
-        // 4) 兜底：独立 4~8 位数字
-        for value in captures(#"(?<![0-9A-Za-z])([0-9]{4,8})(?![0-9A-Za-z])"#, in: text)
+        // 5) 兜底：独立 4~8 位数字（排除日期 / 时间 / 年份这种带分隔符的）
+        for value in captures(#"(?<![0-9A-Za-z:\-/])([0-9]{4,8})(?![0-9A-Za-z:\-/])"#, in: text)
             where isValidCode(value) {
             return value
         }
         return nil
+    }
+
+    /// 去掉 HTML 标签 / 解常见实体 / 去零宽字符 / 折叠空白；纯文本接口原样返回
+    static func plainText(_ raw: String) -> String {
+        var s = raw
+        // 短信里常带短链，链接里的数字会冒充验证码，先整段拿掉
+        s = s.replacingOccurrences(of: "(?i)https?://\\S+", with: " ", options: .regularExpression)
+        if s.contains("<") || s.contains("&") {
+            s = s.replacingOccurrences(of: "(?is)<script.*?</script>", with: " ", options: .regularExpression)
+            s = s.replacingOccurrences(of: "(?is)<style.*?</style>", with: " ", options: .regularExpression)
+            s = s.replacingOccurrences(of: "(?i)</(p|div|tr|td|li|h[1-6])>", with: "\n", options: .regularExpression)
+            s = s.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            let entities = ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">",
+                            "&quot;": "\"", "&#39;": "'", "&apos;": "'"]
+            for (k, v) in entities { s = s.replacingOccurrences(of: k, with: v) }
+        }
+        s = s.replacingOccurrences(of: "\u{200B}", with: "")
+        s = s.replacingOccurrences(of: "\u{200C}", with: "")
+        s = s.replacingOccurrences(of: "\u{200D}", with: "")
+        s = s.replacingOccurrences(of: "\u{FEFF}", with: "")
+        s = s.replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func captures(_ pattern: String, in text: String) -> [String] {

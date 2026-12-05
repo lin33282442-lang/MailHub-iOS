@@ -991,16 +991,40 @@ final class AppStore: ObservableObject {
         }
         await markBusy(id, mail: false, true)
         defer { Task { await self.markBusy(id, mail: false, false) } }
-        do {
-            let result = try await SMSClient.result(for: profile.smsURL)
-            await updateCode(id, mail: nil, phone: result.code)
-            await setNote(id, mail: false, "")
-            appendLog("✓ \(profile.phone) 手机码 \(result.code)")
-        } catch {
-            await updateCode(id, mail: nil, phone: "失败")
-            await setNote(id, mail: false, Self.shortReason(error))
-            appendLog("✗ \(profile.phone) 手机码失败: \(error.localizedDescription)")
+        await setNote(id, mail: false, "正在取码…")
+
+        // 短信常常晚到几十秒：边等边重看，出码立刻返回；限流则明确提示等多久
+        let fetch = await SMSClient.poll(urlString: profile.smsURL) { message in
+            Task { await self.setNote(id, mail: false, message) }
         }
+
+        switch fetch.phase {
+        case .code(let code):
+            await updateCode(id, mail: nil, phone: code)
+            await setNote(id, mail: false, "")
+            appendLog("✓ \(profile.phone) 手机码 \(code)（\(fetch.tries) 次 / \(Int(fetch.waited))s）")
+        case .noSMS:
+            await updateCode(id, mail: nil, phone: "暂无短信")
+            await setNote(id, mail: false, "短信还没到（已等 \(Int(fetch.waited)) 秒）· 收到后再点一次")
+            appendLog("… \(profile.phone) 等 \(Int(fetch.waited))s 无短信：\(Self.brief(fetch.raw))")
+        case .limited:
+            await updateCode(id, mail: nil, phone: "失败")
+            await setNote(id, mail: false, "接码平台限流：等 20~30 秒再点")
+            appendLog("✗ \(profile.phone) 接码平台限流：\(Self.brief(fetch.raw))")
+        case .unparsed(let text):
+            await updateCode(id, mail: nil, phone: "未提取")
+            await setNote(id, mail: false, "取到内容但没识别出验证码（原文已写运行日志）")
+            appendLog("✗ \(profile.phone) 解析失败：\(Self.brief(text))")
+        }
+    }
+
+    /// 日志里只留一行可读原文，方便判断是「还没收到」还是「格式变了」
+    static func brief(_ text: String, limit: Int = 140) -> String {
+        let t = SMSClient.plainText(text)
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return "(空)" }
+        return t.count > limit ? String(t.prefix(limit)) + "…" : t
     }
 
     /// 批量并发限制 4，避免触发微软令牌端点 / 接码平台限流
