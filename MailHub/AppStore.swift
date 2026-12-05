@@ -78,6 +78,8 @@ final class AppStore: ObservableObject {
     @Published var ipRefreshOK: Bool? = nil
     /// 最近一次导出的 xlsx 路径
     @Published var exportURL: URL?
+    /// 导出双码资料后的一行结果提示（不弹窗，直接印在按钮下方）
+    @Published var exportNotice = ""
 
     /// 注册统一密码，不再记录每个邮箱的原始密码
     static let registrationPassword = "lqh100922"
@@ -830,14 +832,115 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// 一次「导出双码」的结果，给界面显示用
+    struct ReadyExportResult {
+        var xlsx: URL?
+        var txt: URL?
+        /// 双码齐全、已写进 xlsx 的店铺数
+        var dualCount = 0
+        /// 没取到手机码、手机号已静默写进 TXT 的条数
+        var missingPhoneCount = 0
+        /// 手机码有、邮箱码没取到的店铺数（不进 xlsx，也不进 TXT）
+        var mailOnlyCount = 0
+
+        var summary: String {
+            var parts: [String] = []
+            if dualCount > 0 { parts.append("双码 \(dualCount) 个已导出") }
+            else { parts.append("暂无双码齐全的店铺") }
+            if missingPhoneCount > 0 { parts.append("未取码 \(missingPhoneCount) 个号已静默存 TXT") }
+            if mailOnlyCount > 0 { parts.append("另有 \(mailOnlyCount) 个只缺邮箱码") }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    /// 一键导出：
+    /// 1. 双码齐全的店铺 → 按「比特导入窗口」模板生成 xlsx（可直接导入）
+    /// 2. 没取到手机码的手机号 → **静默**写成 TXT（不弹面板、不打断当前操作）
+    @discardableResult
+    func exportReadyProfiles() -> ReadyExportResult {
+        var result = ReadyExportResult()
+        guard !profiles.isEmpty else {
+            exportNotice = "还没有店铺资料"
+            appendLog("没有资料可导出")
+            return result
+        }
+
+        let ready = profiles.filter {
+            Self.isRealCode($0.mailCode) && Self.isRealCode($0.phoneCode)
+        }
+        let missingPhone = profiles.filter {
+            !Self.isRealCode($0.phoneCode)
+                && !$0.phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let mailOnly = profiles.filter {
+            Self.isRealCode($0.phoneCode) && !Self.isRealCode($0.mailCode)
+        }
+        result.dualCount = ready.count
+        result.missingPhoneCount = missingPhone.count
+        result.mailOnlyCount = mailOnly.count
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmm"
+        let stamp = formatter.string(from: Date())
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+
+        // 1) 双码齐全 → 模板 xlsx
+        if !ready.isEmpty {
+            let data = XLSXExporter.make(
+                profiles: ready,
+                proxy: proxyInfo.trimmingCharacters(in: .whitespacesAndNewlines),
+                refreshURL: refreshURL.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: AppStore.registrationPassword)
+            let name = "比特导入窗口_双码_\(stamp).xlsx"
+            let url = dir.appendingPathComponent(name)
+            do {
+                try data.write(to: url, options: .atomic)
+                // 固定名字的「最新」一份，文件 App 里一眼能找到
+                try? data.write(to: dir.appendingPathComponent("比特导入窗口_双码.xlsx"), options: .atomic)
+                pruneOldExports(in: dir, keeping: url, prefix: "比特导入窗口_双码_")
+                exportURL = url
+                result.xlsx = url
+                appendLog("✓ 已导出 \(name)（\(ready.count) 行，仅双码齐全）")
+            } catch {
+                appendLog("✗ 导出失败：\(error.localizedDescription)")
+            }
+        }
+
+        // 2) 没取到手机码 → 静默 TXT（一行一个纯手机号，不加表头，方便直接批量用）
+        if !missingPhone.isEmpty {
+            let phones = missingPhone
+                .map { $0.phone.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let text = phones.joined(separator: "\n") + "\n"
+            let name = "未取码手机号_\(stamp).txt"
+            let url = dir.appendingPathComponent(name)
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+                try? text.write(to: dir.appendingPathComponent("未取码手机号.txt"),
+                                atomically: true, encoding: .utf8)
+                pruneOldExports(in: dir, keeping: url, prefix: "未取码手机号_")
+                result.txt = url
+                appendLog("✓ 已静默写 \(name)（\(phones.count) 个未取到手机码的号）")
+            } catch {
+                appendLog("✗ 未取码号码写入失败：\(error.localizedDescription)")
+            }
+        }
+
+        exportNotice = result.summary
+        if result.dualCount == 0 && result.missingPhoneCount == 0 && result.mailOnlyCount == 0 {
+            exportNotice = "还没有取到码的店铺：先点「收取双码」再导出"
+        }
+        return result
+    }
+
     /// 只留最近 5 份带时间戳的导出，避免 Documents 里堆一堆
-    private func pruneOldExports(in dir: URL, keeping newest: URL) {
+    private func pruneOldExports(in dir: URL, keeping newest: URL, prefix: String = "注册资料_") {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: dir,
                                                       includingPropertiesForKeys: [.contentModificationDateKey],
                                                       options: .skipsHiddenFiles) else { return }
         let exports = items
-            .filter { $0.pathExtension.lowercased() == "xlsx" && $0.lastPathComponent.hasPrefix("注册资料_") }
+            .filter { $0.lastPathComponent.hasPrefix(prefix) }
             .compactMap { u -> (URL, Date)? in
                 guard let d = try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                 else { return nil }

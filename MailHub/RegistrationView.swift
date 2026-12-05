@@ -11,6 +11,8 @@ struct RegistrationView: View {
     @State private var showingSettings = false
     @State private var searchText = ""
     @State private var searchOpen = false
+    @State private var shareURL: URL?
+    @State private var showingShare = false
     @FocusState private var searchFocused: Bool
 
     private var appVersion: String {
@@ -35,6 +37,7 @@ struct RegistrationView: View {
                 }
                 statusBar
                 pageArea
+                exportBar
                 bottomBar
             }
             .background(
@@ -65,6 +68,11 @@ struct RegistrationView: View {
             }
             .sheet(isPresented: $showingSettings) {
                 SettingsView().environmentObject(store)
+            }
+            .sheet(isPresented: $showingShare) {
+                if let url = shareURL {
+                    ActivitySheet(items: [url])
+                }
             }
             .sheet(item: $store.pendingImport) { result in
                 ImportPreviewView(result: result).environmentObject(store)
@@ -448,6 +456,52 @@ struct RegistrationView: View {
         .cornerRadius(14)
     }
 
+    // MARK: - 一键导出（双码 xlsx + 未取码 TXT）
+
+    private var readyCount: Int {
+        store.profiles.filter {
+            AppStore.isRealCode($0.mailCode) && AppStore.isRealCode($0.phoneCode)
+        }.count
+    }
+
+    private var exportBar: some View {
+        VStack(spacing: 3) {
+            Button {
+                exportDualCode()
+            } label: {
+                Label("导出双码店铺 · \(readyCount)", systemImage: "square.and.arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(readyCount > 0 ? Color.green : Color.secondary)
+            .controlSize(.regular)
+            .disabled(store.profiles.isEmpty)
+
+            Text(store.exportNotice.isEmpty
+                 ? "只导双码齐全的店铺；没取到手机码的号自动存 TXT，不弹窗"
+                 : store.exportNotice)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 2)
+    }
+
+    private func exportDualCode() {
+        dismissKeyboard()
+        let result = store.exportReadyProfiles()
+        if let url = result.xlsx {
+            shareURL = url
+            showingShare = true
+        }
+    }
+
     // MARK: - 底部翻页按钮
 
     private var bottomBar: some View {
@@ -812,4 +866,21 @@ private struct PageCard: View {
         )
         .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
     }
+}
+
+/// 系统分享面板（导出后一键弹出，不用再点一次「分享」）
+struct ActivitySheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        // iPad 上不给 popover 锚点会崩，加一层保护
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = UIView()
+            pop.permittedArrowDirections = []
+        }
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
