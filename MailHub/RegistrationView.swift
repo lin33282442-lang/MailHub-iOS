@@ -36,11 +36,6 @@ struct RegistrationView: View {
                 statusBar
                 pageArea
                 bottomBar
-                Text("左右滑动也可翻页 · 验证码手动点「取邮箱码」/「取手机码」获取")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 8)
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("注册资料")
@@ -711,7 +706,7 @@ private struct PageCard: View {
         }
         add("姓名", fullName)
         add("店铺名", profile.storeName)
-        add("邮箱", profile.email)
+        add("店铺邮箱", profile.email)
         add("密码", AppStore.registrationPassword)
         add("邮编", profile.zip)
         add("电话", profile.phone)
@@ -760,7 +755,7 @@ private struct PageCard: View {
             Divider()
             CopyRow(label: "姓名", value: fullName)
             CopyRow(label: "店铺名", value: profile.storeName)
-            CopyRow(label: "邮箱", value: profile.email, mono: true)
+            CopyRow(label: "店铺邮箱", value: profile.email, mono: true)
             CopyRow(label: "密码", value: AppStore.registrationPassword, mono: true)
             CopyRow(label: "邮编", value: profile.zip)
             CopyRow(label: "电话", value: profile.phone)

@@ -66,9 +66,10 @@ final class AppStore: ObservableObject {
     @Published var codeNotes: [String: String] = [:]
 
     /// 代理信息（host:port:用户名:密码），导出时写进「代理信息」列
-    @Published var proxyInfo = "207.246.85.39:21288:HZI718223625:IeBSdDYL6U9j"
-    /// IP 刷新链接，导出时写进「刷新URL」列
-    @Published var refreshURL = "https://i.fxdx.in/actionlinks/do/changeip/WXXCrG4gRV6aQTvQUYJ0oA"
+    /// 默认留空：安装包不再自带任何 IP，换机后由使用者自己填
+    @Published var proxyInfo = ""
+    /// IP 刷新链接，导出时写进「刷新URL」列（同样默认留空）
+    @Published var refreshURL = ""
     @Published var refreshingIP = false
     @Published var ipRefreshLog = ""
     /// 刷新结果摘要：直接印在「点击刷新」长条上（成功/失败都在这显示）
