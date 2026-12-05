@@ -37,9 +37,21 @@ struct RegistrationView: View {
                 pageArea
                 bottomBar
             }
-            .background(Color(uiColor: .systemGroupedBackground))
+            .background(
+                // 点任何空白处都收键盘（键盘挡住卡片时最常用）
+                Color(uiColor: .systemGroupedBackground)
+                    .contentShape(Rectangle())
+                    .onTapGesture { dismissKeyboard() }
+            )
             .navigationTitle("注册资料")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // 键盘上方常驻「收起」，万一空白处手势被系统吞掉也能关
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") { dismissKeyboard() }
+                }
+            }
             .sheet(isPresented: $showingPicker) {
                 DocumentPicker(
                     onPickMany: { urls in
@@ -395,8 +407,11 @@ struct RegistrationView: View {
                     }
                 }
                 .frame(width: geo.size.width)
+                .contentShape(Rectangle())
+                .onTapGesture { dismissKeyboard() }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .scrollDismissesKeyboard(.immediately)
             .clipped()
         }
         .padding(.horizontal, 14)
@@ -469,11 +484,20 @@ struct RegistrationView: View {
     private func goNext() {
         guard page < store.profiles.count - 1 else { return }
         page += 1
+        dismissKeyboard()
     }
 
     private func goPrev() {
         guard page > 0 else { return }
         page -= 1
+        dismissKeyboard()
+    }
+
+    /// 点空白处收键盘：先取消搜索框焦点，再统一 resign 掉当前第一响应者
+    private func dismissKeyboard() {
+        searchFocused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
     }
 }
 
