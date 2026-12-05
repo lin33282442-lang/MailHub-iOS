@@ -682,7 +682,8 @@ final class AppStore: ObservableObject {
         profiles = built
         saveProfiles()
         appendLog("已生成 \(built.count) 个店铺资料（邮箱 \(accounts.count) / 接码 \(phoneLinks.count)）")
-        exportImportSheet()
+        // 不再自动生成「导入窗口」表格：导入 TXT 只负责生成资料，
+        // 要表格请手动点「导出双码店铺」或菜单里的「重新导出导入表格」。
     }
 
     // MARK: - 代理设置 / 导出导入表
