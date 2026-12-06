@@ -112,9 +112,29 @@ enum SMSClient {
     }
 
     static func classify(_ text: String) -> SMSPhase {
-        if let code = extractCode(from: text) { return .code(code) }
-        let lower = text.lowercased()
-        if text.contains("暂无短信") || text.contains("未收到")
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return .noSMS }
+        let lower = trimmed.lowercased()
+
+        // 新接码平台（api1997 等）用状态前缀：
+        //   no|该号将于…到期，暂时未有邮件…   → 还没短信，继续等
+        //   yes|/ok| 后面才是短信正文
+        let markedNo = lower.hasPrefix("no|") || lower.hasPrefix("no:") || lower.hasPrefix("none|")
+        let markedYes = lower.hasPrefix("yes|") || lower.hasPrefix("ok|") || lower.hasPrefix("ok:")
+
+        // 先整体试取码（日期时间已在 extractCode 里整段剥掉，不会误判）
+        if let code = extractCode(from: trimmed) { return .code(code) }
+
+        if markedNo { return .noSMS }
+        if markedYes {
+            // 明确有短信却抠不出码：多半模板变了，把正文带回去进日志
+            let body = trimmed.split(separator: "|", maxSplits: 1).last.map(String.init) ?? trimmed
+            let cleaned = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            return cleaned.isEmpty ? .noSMS : .unparsed(cleaned)
+        }
+
+        if text.contains("暂无短信") || text.contains("暂时未有") || text.contains("未有邮件")
+            || text.contains("未收到") || text.contains("试试重发")
             || lower.contains("no sms") || lower.contains("no message")
             || lower.contains("waiting") || lower.contains("not received") {
             return .noSMS
@@ -123,8 +143,7 @@ enum SMSClient {
             || lower.contains("too many") || lower.contains("rate limit") {
             return .limited
         }
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .noSMS }
-        return .unparsed(text)
+        return .unparsed(trimmed)
     }
 
     static func fetchText(_ urlString: String) async throws -> String {
@@ -172,7 +191,7 @@ enum SMSClient {
     /// 从接口原文里抠出验证码。顺序：关键词在前 → 关键词在后 → 混合码 → 独立 6 位 → 独立 4~8 位。
     /// 先剥 HTML 标签、解实体，避免 `<b>123456</b>` 这种写法把数字粘在标签上。
     static func extractCode(from raw: String) -> String? {
-        let text = plainText(raw)
+        let text = stripDateTime(plainText(raw))
         guard !text.isEmpty else { return nil }
 
         // 1) 关键词在前：code is 123456 / 验证码：123456
@@ -237,6 +256,27 @@ enum SMSClient {
         s = s.replacingOccurrences(of: "\u{FEFF}", with: "")
         s = s.replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 日期 / 时间片段整段拿掉，避免被当成验证码。
+    /// 接码页常写「该号将于 2027-02-17 00:00:00 到期」，而 8 位紧凑日期
+    /// （20270217）正好落进「4~8 位数字」规则里，是误判最多的一种。
+    static func stripDateTime(_ s: String) -> String {
+        var t = s
+        let patterns = [
+            // 2027-02-17 10:22:31（紧凑到秒）
+            #"\b(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:[01]\d|2[0-3])\d{4}\b"#,
+            // 20270217
+            #"\b(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b"#,
+            // 2027-02-17 / 2027/2/17 / 2027.02.17 / 2027年2月17日
+            #"\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}\s*日?"#,
+            // 10:22 / 10:22:31
+            #"\b\d{1,2}\s*:\s*\d{2}(?:\s*:\s*\d{2})?\b"#,
+        ]
+        for p in patterns {
+            t = t.replacingOccurrences(of: p, with: " ", options: .regularExpression)
+        }
+        return t
     }
 
     private static func captures(_ pattern: String, in text: String) -> [String] {
