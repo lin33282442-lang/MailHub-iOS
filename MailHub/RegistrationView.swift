@@ -13,6 +13,7 @@ struct RegistrationView: View {
     @State private var showingShare = false
     @State private var pendingURLs: [URL] = []
     @State private var showingImportChoice = false
+    @State private var showingClearConfirm = false
 
     private var appVersion: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -100,6 +101,19 @@ struct RegistrationView: View {
             } message: {
                 Text("追加会把新旧账号混在一起：店铺数量变多，手机号和邮箱还会错位。换新一批资料请选「替换」。")
             }
+            .confirmationDialog(
+                "确定清空全部？",
+                isPresented: $showingClearConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("清空 \(store.accounts.count) 个邮箱账号和全部资料", role: .destructive) {
+                    store.clearProfiles()
+                    page = 0
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("邮箱账号、接码链接、店铺资料会一起删掉，本机内不可恢复。")
+            }
             .onChange(of: store.profiles.count) { _ in
                 if page >= store.profiles.count { page = max(0, store.profiles.count - 1) }
             }
@@ -174,10 +188,9 @@ struct RegistrationView: View {
                     Label("设置 / 运行日志 / HTTPS 通道", systemImage: "gearshape")
                 }
                 Button(role: .destructive) {
-                    store.clearProfiles()
-                    page = 0
+                    showingClearConfirm = true
                 } label: {
-                    Label("清空资料", systemImage: "trash")
+                    Label("清空全部（账号 + 资料）", systemImage: "trash")
                 }
             } label: {
                 Label("更多", systemImage: "ellipsis.circle").font(.caption)

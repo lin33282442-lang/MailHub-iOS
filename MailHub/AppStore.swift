@@ -964,13 +964,22 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// 真正把一批资料清干净：店铺资料、邮箱账号、接码链接一起清。
+    /// 只清 profiles 的话，账号池里残留的旧号会在下次导入时又变回「店铺」，
+    /// 数量变多、手机号还会错位，所以这里必须连账号一起清。
     func clearProfiles() {
+        let mailCount = accounts.count
+        let storeCount = profiles.count
         profiles = []
+        accounts = []
         phoneLinks = []
         zipCodes = Self.builtinZips
+        exportURL = nil
+        exportNotice = ""
         saveProfiles()
+        saveAccounts()
         saveAuxData()
-        appendLog("已清空资料（邮箱账号保留）")
+        appendLog("已清空：\(storeCount) 个店铺资料、\(mailCount) 个邮箱账号（含接码链接）")
     }
 
     // MARK: 双验证码提取
