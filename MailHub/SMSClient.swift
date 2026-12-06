@@ -194,9 +194,13 @@ enum SMSClient {
         let text = stripDateTime(plainText(raw))
         guard !text.isEmpty else { return nil }
 
-        // 1) 关键词在前：code is 123456 / 验证码：123456
-        let kwDigit = #"(?i)(?:verification\s*code|security\s*code|confirmation\s*code|login\s*code|one[\s\-]*time\s*(?:code|password)|your\s*code|code\s*(?:is|:|：)|otp|passcode|pin|g-?code|验证码|校验码|动态码|确认码|验证碼)[^0-9A-Za-z]{0,20}([0-9]{4,8})"#
-        for value in captures(kwDigit, in: text) where isValidCode(value) {
+        // 1) 强信号：关键词后面紧跟 4~8 位数字。
+        //    这里单独认 code / activation code，因为不少平台写成
+        //    「Please enter your vented activation code2012」——码和 code 之间连空格都没有，
+        //    而且 2012 这种四位数字长得像年份，不能走「排除年份」那套弱规则。
+        //    末尾的 (?![0-9]) 防止把 11 位手机号截成 8 位当码。
+        let strong = #"(?i)(?:activation\s*code|verification\s*code|security\s*code|confirmation\s*code|login\s*code|one[\s\-]*time\s*(?:code|password)|your\s*code|\bcode|\botp|\bpasscode|\bpin\b|\bg-?code|验证码|校验码|动态码|确认码|验证碼)[^0-9A-Za-z]{0,20}([0-9]{4,8})(?![0-9])"#
+        for value in captures(strong, in: text) where isKeywordCode(value) {
             return value
         }
 
@@ -289,6 +293,13 @@ enum SMSClient {
             out.append(String(text[range]))
         }
         return out
+    }
+
+    /// 关键词紧邻得到的码：语境已经足够确定，只排掉 0000/1111 这类占位串，
+    /// 不再按年份过滤——四位验证码本身可能就是 2012 这种「像年份」的数字。
+    private static func isKeywordCode(_ s: String) -> Bool {
+        if Set(s).count == 1 { return false }
+        return true
     }
 
     private static func isValidCode(_ s: String) -> Bool {
