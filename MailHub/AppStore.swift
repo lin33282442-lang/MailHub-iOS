@@ -578,7 +578,18 @@ final class AppStore: ObservableObject {
 
     /// 一次选多个文件；每个文件都按内容逐行识别，
     /// 所以邮箱、接码链接、邮编可以混在同一个 TXT 里。
-    func importAuxFiles(_ urls: [URL]) {
+    ///
+    /// - Parameter replacingAccounts: true = 先清空旧邮箱账号与接码链接，
+    ///   只保留本次导入的（换新一批资料时用，避免旧账号残留导致数量变多、接码错位）
+    func importAuxFiles(_ urls: [URL], replacingAccounts: Bool = false) {
+        if replacingAccounts {
+            let dropped = accounts.count
+            accounts = []
+            phoneLinks = []
+            saveAccounts()
+            saveAuxData()
+            if dropped > 0 { appendLog("已清空旧的 \(dropped) 个邮箱账号，按本次文件重新导入") }
+        }
         for url in urls {
             let secured = url.startAccessingSecurityScopedResource()
             defer { if secured { url.stopAccessingSecurityScopedResource() } }

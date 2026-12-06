@@ -11,6 +11,8 @@ struct RegistrationView: View {
     @State private var showingSettings = false
     @State private var shareURL: URL?
     @State private var showingShare = false
+    @State private var pendingURLs: [URL] = []
+    @State private var showingImportChoice = false
 
     private var appVersion: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -53,7 +55,16 @@ struct RegistrationView: View {
                     onPickMany: { urls in
                         // 等选择器完全关闭再处理，避免 iOS 16 上 presentation 冲突
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                            store.importAuxFiles(urls)
+                            // 账号池里还有旧号：先问「替换」还是「追加」，
+                            // 否则旧账号会残留，导致数量变多、接码链接错位
+                            if store.accounts.isEmpty {
+                                store.importAuxFiles(urls)
+                            } else {
+                                pendingURLs = urls
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    showingImportChoice = true
+                                }
+                            }
                         }
                     },
                     onDone: { showingPicker = false }
@@ -69,6 +80,25 @@ struct RegistrationView: View {
             }
             .sheet(item: $store.pendingImport) { result in
                 ImportPreviewView(result: result).environmentObject(store)
+            }
+            .confirmationDialog(
+                "邮箱账号里已有 \(store.accounts.count) 个旧号，本次导入怎么处理？",
+                isPresented: $showingImportChoice,
+                titleVisibility: .visible
+            ) {
+                Button("替换：清空旧账号，只留本次导入的") {
+                    let urls = pendingURLs
+                    pendingURLs = []
+                    store.importAuxFiles(urls, replacingAccounts: true)
+                }
+                Button("追加：保留旧账号，合并导入") {
+                    let urls = pendingURLs
+                    pendingURLs = []
+                    store.importAuxFiles(urls)
+                }
+                Button("取消", role: .cancel) { pendingURLs = [] }
+            } message: {
+                Text("追加会把新旧账号混在一起：店铺数量变多，手机号和邮箱还会错位。换新一批资料请选「替换」。")
             }
             .onChange(of: store.profiles.count) { _ in
                 if page >= store.profiles.count { page = max(0, store.profiles.count - 1) }
