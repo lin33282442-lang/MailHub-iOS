@@ -9,11 +9,8 @@ struct RegistrationView: View {
     @State private var page = 0
     @State private var showingPicker = false
     @State private var showingSettings = false
-    @State private var searchText = ""
-    @State private var searchOpen = false
     @State private var shareURL: URL?
     @State private var showingShare = false
-    @FocusState private var searchFocused: Bool
 
     private var appVersion: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -31,10 +28,6 @@ struct RegistrationView: View {
             VStack(spacing: 0) {
                 toolbar
                 proxyPanel
-                searchBar
-                if searchOpen && !searchText.isEmpty {
-                    searchResults
-                }
                 statusBar
                 pageArea
                 exportBar
@@ -264,118 +257,6 @@ struct RegistrationView: View {
         .onChange(of: store.refreshURL) { _ in store.saveSettings() }
     }
 
-    // MARK: - 搜索店铺
-
-    private var searchBar: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            TextField("", text: $searchText)
-                .font(.caption)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($searchFocused)
-                .submitLabel(.search)
-                .onSubmit { searchOpen = true }
-            if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                    searchOpen = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .cornerRadius(9)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 6)
-        .onChange(of: searchText) { _ in searchOpen = true }
-    }
-
-    private var matches: [RegistrationProfile] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return [] }
-        let bare = q.hasPrefix("#") ? String(q.dropFirst()) : q
-        return store.profiles.filter { p in
-            if p.name.localizedCaseInsensitiveContains(q) { return true }
-            if p.storeName.localizedCaseInsensitiveContains(q) { return true }
-            if p.email.localizedCaseInsensitiveContains(q) { return true }
-            if p.zip.contains(bare) { return true }
-            if p.phone.contains(bare) { return true }
-            if String(p.index) == bare { return true }
-            return false
-        }
-    }
-
-    private var searchResults: some View {
-        let list = matches
-        return VStack(alignment: .leading, spacing: 0) {
-            if list.isEmpty {
-                Text("没有匹配的店铺")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(list.prefix(60)) { p in
-                            Button {
-                                jump(to: p)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Text("#\(p.index)")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 34, alignment: .leading)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(ProfileGenerator.nameParts(p.name).joined(separator: " "))
-                                            .font(.caption.weight(.medium))
-                                            .lineLimit(1)
-                                        Text(p.email)
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                    }
-                                    Spacer(minLength: 2)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2)
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            Divider().padding(.leading, 12)
-                        }
-                    }
-                }
-                .frame(maxHeight: 180)
-            }
-        }
-        .padding(.vertical, 2)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .cornerRadius(10)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 6)
-    }
-
-    private func jump(to p: RegistrationProfile) {
-        guard let idx = store.profiles.firstIndex(where: { $0.id == p.id }) else { return }
-        page = idx
-        searchOpen = false
-        searchFocused = false
-    }
-
     // MARK: - 页码
 
     private var statusBar: some View {
@@ -547,9 +428,8 @@ struct RegistrationView: View {
         dismissKeyboard()
     }
 
-    /// 点空白处收键盘：先取消搜索框焦点，再统一 resign 掉当前第一响应者
+    /// 点空白处收键盘：统一 resign 掉当前第一响应者
     private func dismissKeyboard() {
-        searchFocused = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
                                         to: nil, from: nil, for: nil)
     }
