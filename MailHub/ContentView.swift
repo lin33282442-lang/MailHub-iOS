@@ -16,7 +16,7 @@ struct AccountsView: View {
     @State private var showingImporter = false
 
     var body: some View {
-        NavigationStack {
+        AppNav {
             List {
                 Section {
                     Button {
@@ -111,7 +111,7 @@ struct ImportPreviewView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        AppNav {
             List {
                 Section("识别结果") {
                     HStack { Text("识别到账号"); Spacer(); Text("\(result.accounts.count) 个").foregroundStyle(.green) }
@@ -291,7 +291,7 @@ struct AddAccountView: View {
     @State private var remark = ""
 
     var body: some View {
-        NavigationStack {
+        AppNav {
             Form {
                 Section("邮箱") {
                     TextField("邮箱地址", text: $email)
@@ -366,7 +366,7 @@ struct MailsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        AppNav {
             VStack(spacing: 0) {
                 Picker("过滤", selection: $filter) {
                     ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -446,9 +446,18 @@ struct MailRow: View {
 
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
+    // iOS 15 没有 ShareLink，统一走系统分享面板
+    @State private var shareItems: [Any] = []
+    @State private var showingShare = false
+
+    private var appVersion: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "v\(v)(\(b))"
+    }
 
     var body: some View {
-        NavigationStack {
+        AppNav {
             List {
                 Section("取信通道") {
                     Toggle(isOn: $store.httpsOnly) {
@@ -496,14 +505,20 @@ struct SettingsView: View {
                         Label("生成导入表格 (xlsx)", systemImage: "tablecells")
                     }
                     if let url = store.exportURL {
-                        ShareLink(item: url) {
+                        Button {
+                            shareItems = [url]
+                            showingShare = true
+                        } label: {
                             Label("分享最近导出的表格", systemImage: "square.and.arrow.up")
                         }
                         Text(url.lastPathComponent)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                    ShareLink(item: store.exportCSV(), subject: Text("邮箱助手导出")) {
+                    Button {
+                        shareItems = [store.exportCSV()]
+                        showingShare = true
+                    } label: {
                         Label("导出邮件清单 CSV", systemImage: "square.and.arrow.up")
                     }
                 }
@@ -519,7 +534,7 @@ struct SettingsView: View {
                         .textSelection(.enabled)
                 }
                 Section("关于") {
-                    Text("注册助手 v1.4 · iOS 16.0+ · 通过 TrollStore 安装")
+                    Text("注册助手 \(appVersion) · iOS 15.0+ · 通过 TrollStore 安装")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -527,6 +542,9 @@ struct SettingsView: View {
             .navigationTitle("设置")
             .onChange(of: store.proxyInfo) { _ in store.saveSettings() }
             .onChange(of: store.refreshURL) { _ in store.saveSettings() }
+            .sheet(isPresented: $showingShare) {
+                ActivitySheet(items: shareItems)
+            }
         }
     }
 }

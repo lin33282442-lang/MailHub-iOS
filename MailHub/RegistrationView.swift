@@ -27,7 +27,7 @@ struct RegistrationView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        AppNav {
             VStack(spacing: 0) {
                 toolbar
                 proxyPanel
@@ -127,7 +127,7 @@ struct RegistrationView: View {
             Button {
                 showingPicker = true
             } label: {
-                Label("选择资料文件（可多选，自动识别）", systemImage: "folder.badge.plus")
+                Label("选择资料", systemImage: "folder.badge.plus")
                     .font(.caption)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -164,7 +164,7 @@ struct RegistrationView: View {
                 Button {
                     Task { await store.fetchAllPhoneCodes() }
                 } label: {
-                    Label("提取全部手机验证码", systemImage: "message.badge.fill")
+                    Label("提取全部手机验证码", systemImage: "message.fill")
                 }
                 Button {
                     Task { await store.refreshIP() }
@@ -177,7 +177,13 @@ struct RegistrationView: View {
                     Label("重新导出导入表格", systemImage: "square.and.arrow.down")
                 }
                 if let url = store.exportURL {
-                    ShareLink(item: url) {
+                    Button {
+                        // 菜单收起后再弹分享面板，iOS 15 上立刻弹会被菜单动画吞掉
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            shareURL = url
+                            showingShare = true
+                        }
+                    } label: {
                         Label("分享导入表格 (xlsx)", systemImage: "tablecells")
                     }
                 }
@@ -201,6 +207,8 @@ struct RegistrationView: View {
             Text("\(store.profiles.count) 店铺 · \(appVersion)")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -343,7 +351,7 @@ struct RegistrationView: View {
                 .onTapGesture { dismissKeyboard() }
             }
             .frame(width: geo.size.width, height: geo.size.height)
-            .scrollDismissesKeyboard(.immediately)
+            .dismissKeyboardOnScroll()
             .clipped()
         }
         .padding(.horizontal, 14)
@@ -511,7 +519,7 @@ private struct CopyRow: View {
                     .imageScale(.small)
                     .foregroundStyle(flashed ? .green : .blue)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -718,7 +726,7 @@ private struct PageCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Button {
                     let text = allFieldsText
@@ -749,7 +757,7 @@ private struct PageCard: View {
                         .imageScale(.small).foregroundStyle(.green)
                 }
                 if AppStore.isRealCode(profile.phoneCode) {
-                    Image(systemName: "message.badge.fill")
+                    Image(systemName: "message.fill")
                         .imageScale(.small).foregroundStyle(.green)
                 }
             }
@@ -779,7 +787,7 @@ private struct PageCard: View {
                 )
             }
         }
-        .padding(16)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .top)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .cornerRadius(14)
