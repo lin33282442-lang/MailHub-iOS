@@ -36,8 +36,8 @@ targets:
       base:
         PRODUCT_NAME: MailHub
         PRODUCT_BUNDLE_IDENTIFIER: com.zhuce.zc
-        MARKETING_VERSION: "2.33"
-        CURRENT_PROJECT_VERSION: "46"
+        MARKETING_VERSION: "2.34"
+        CURRENT_PROJECT_VERSION: "47"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "注册助手"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
