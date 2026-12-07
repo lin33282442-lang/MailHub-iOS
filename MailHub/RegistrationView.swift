@@ -318,37 +318,56 @@ struct RegistrationView: View {
 
     private var statusBar: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 3) {
-                ForEach(0..<min(store.profiles.count, 12), id: \.self) { i in
-                    Circle()
-                        .fill(i == page ? Color.accentColor : Color.secondary.opacity(0.35))
-                        .frame(width: i == page ? 7 : 5, height: i == page ? 7 : 5)
+            // 小圆点也做成可点：以前点它没反应，会以为「按键不灵」
+            Button {
+                openJump()
+            } label: {
+                HStack(spacing: 3) {
+                    ForEach(0..<min(store.profiles.count, 12), id: \.self) { i in
+                        Circle()
+                            .fill(i == page ? Color.accentColor : Color.secondary.opacity(0.35))
+                            .frame(width: i == page ? 7 : 5, height: i == page ? 7 : 5)
+                    }
+                    if store.profiles.count > 12 {
+                        Text("…").font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
-                if store.profiles.count > 12 {
-                    Text("…").font(.caption2).foregroundStyle(.secondary)
+                .frame(minHeight: 30)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(store.profiles.isEmpty)
+
+            Button {
+                openJump()
+            } label: {
+                HStack(spacing: 3) {
+                    Text("第 \(store.profiles.isEmpty ? 0 : page + 1) / \(store.profiles.count) 页")
+                        .font(.caption2.weight(.semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7, weight: .bold))
                 }
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.13))
+                .clipShape(Capsule())
+                // 手指按不到 18pt 高的小胶囊，把可点范围撑到 30pt 以上
+                .frame(minHeight: 30)
+                .contentShape(Rectangle())
             }
-            HStack(spacing: 3) {
-                Text("第 \(store.profiles.isEmpty ? 0 : page + 1) / \(store.profiles.count) 页")
-                    .font(.caption2.weight(.semibold))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 7, weight: .bold))
-            }
-            .foregroundStyle(Color.accentColor)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.accentColor.opacity(0.13))
-            .clipShape(Capsule())
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard !store.profiles.isEmpty else { return }
-                dismissKeyboard()
-                showingJump = true
-            }
+            .buttonStyle(.plain)
+            .disabled(store.profiles.isEmpty)
             Spacer(minLength: 4)
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
+    }
+
+    private func openJump() {
+        guard !store.profiles.isEmpty else { return }
+        dismissKeyboard()
+        showingJump = true
     }
 
     // MARK: - 翻页区
@@ -378,12 +397,16 @@ struct RegistrationView: View {
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
         // 横向拖动翻页，纵向留给滚动
+        // 触发距离设大一些：手指轻点卡片上的按钮时常带 10~30pt 抖动，
+        // 距离太小时会被当成滑动，把这次点击吃掉（表现为「点不准」）
         .simultaneousGesture(
-            DragGesture(minimumDistance: 30)
+            DragGesture(minimumDistance: 40)
                 .onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                    if value.translation.width < -50 { goNext() }
-                    else if value.translation.width > 50 { goPrev() }
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > abs(dy) * 1.5 else { return }
+                    if dx < -60 { goNext() }
+                    else if dx > 60 { goPrev() }
                 }
         )
         .animation(.spring(response: 0.33, dampingFraction: 0.86), value: page)
@@ -548,6 +571,9 @@ private struct PageJumpSheet: View {
                 Spacer()
                 Button("关闭") { presentationMode.wrappedValue.dismiss() }
                     .font(.subheadline)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .contentShape(Rectangle())
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
@@ -845,10 +871,10 @@ private struct CodeBox: View {
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
-                .frame(height: 22)
+                .frame(height: 28)
             }
             .buttonStyle(.bordered)
-            .controlSize(.mini)
+            .controlSize(.small)
             .disabled(loading)
 
             // 备注始终占两行位置：空着也留白，两个框永远一样高、点取码也不变高
