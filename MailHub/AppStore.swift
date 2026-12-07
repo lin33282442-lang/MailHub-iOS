@@ -693,6 +693,12 @@ final class AppStore: ObservableObject {
         profiles = built
         saveProfiles()
         appendLog("已生成 \(built.count) 个店铺资料（邮箱 \(accounts.count) / 接码 \(phoneLinks.count)）")
+        // 数量对不上就会「靠后的店铺没手机号」，而且前面可能整段错位，
+        // 这里必须显式提醒，避免拿错号去接码
+        if !phoneLinks.isEmpty && phoneLinks.count != accounts.count {
+            appendLog("⚠️ 接码 \(phoneLinks.count) 条 ≠ 邮箱 \(accounts.count) 个：手机号会错位，"
+                      + "请核对 TXT 后重新导入（选「替换」）")
+        }
         // 不再自动生成「导入窗口」表格：导入 TXT 只负责生成资料，
         // 要表格请手动点「导出已取码 / 全部店铺」或菜单里的「重新导出导入表格」。
     }

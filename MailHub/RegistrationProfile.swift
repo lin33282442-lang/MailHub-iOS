@@ -99,20 +99,42 @@ enum ProfileGenerator {
 
     // MARK: - 接码文件：手机号 + http 链接
 
+    /// 接码行：`手机号----https://…`。
+    ///
+    /// 号码优先取链接前面那一段（纯数字、8~15 位）——平台上除了 13x/18x/19x，
+    /// 还会出现 12x 开头的 11 位号，只认 `1[3-9]` 会把整条丢掉，
+    /// 后面的号就会顺次前移一格，和邮箱全部错位。
     static func parsePhoneLinks(_ text: String) -> [PhoneLink] {
         var result: [PhoneLink] = []
         var seen = Set<String>()
         for rawLine in text.split(whereSeparator: { $0.isNewline }) {
             let line = cleanLine(String(rawLine))
             if line.isEmpty || line.hasPrefix("#") { continue }
-            guard let urlRange = line.range(of: "https?://[^\\s,，|]+", options: .regularExpression),
-                  let phone = firstCapture(#"(?<!\d)(1[3-9]\d{9})(?!\d)"#, in: line) else { continue }
+            guard let urlRange = line.range(of: "https?://[^\\s,，|]+", options: .regularExpression)
+            else { continue }
             let url = String(line[urlRange])
-            if seen.contains(phone) { continue }
-            seen.insert(phone)
+            let head = String(line[line.startIndex..<urlRange.lowerBound])
+            let phone = firstDigitsToken(head)
+                ?? firstCapture(#"(?<!\d)1\d{10}(?!\d)"#, in: line)   // 兜底：行内任意 11 位号
+                ?? ""
+            guard !phone.isEmpty else { continue }
+            // 只有号码 + 链接都重复才算重复行：只按号码去重会挤掉位置、导致错位
+            let key = phone + "|" + url
+            if seen.contains(key) { continue }
+            seen.insert(key)
             result.append(PhoneLink(phone: phone, url: url))
         }
         return result
+    }
+
+    /// 从「12515341942----」这类前缀里取第一段纯数字（8~15 位）
+    private static func firstDigitsToken(_ text: String) -> String? {
+        for token in text.split(whereSeparator: { !$0.isNumber }) {
+            if token.count >= 8 && token.count <= 15 && token.allSatisfy({ $0.isASCII }) {
+                return String(token)
+            }
+        }
+        return nil
     }
 
     // MARK: - 邮编库：每行 5 位数字（或 ZIP+4）
