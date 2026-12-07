@@ -677,14 +677,17 @@ final class AppStore: ObservableObject {
             if !zip.isEmpty { usedZips.insert(zip) }
 
             let keptStore = old?.storeName ?? ""
+            // 旧版店铺名是全小写（邮箱导入时被转小写导致）：重建时补一次首字母大写
+            let storeName = (keptStore.isEmpty
+                || ProfileGenerator.storeNameIsFlatLowercase(keptStore, email: account.email))
+                ? ProfileGenerator.makeStoreName(account.email) : keptStore
             let newPhone = link?.phone ?? ""
             // 重新导入后手机号可能换人了：号一变，旧的手机码就不属于这个号，不能留
             let keptPhoneCode = (old?.phone == newPhone) ? (old?.phoneCode ?? "") : ""
             built.append(RegistrationProfile(
                 index: i + 1,
                 name: ProfileGenerator.nameFromEmail(account.email),
-                storeName: keptStore.isEmpty
-                    ? ProfileGenerator.makeStoreName(account.email) : keptStore,
+                storeName: storeName,
                 email: account.email,
                 zip: zip,
                 phone: newPhone,

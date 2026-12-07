@@ -83,6 +83,8 @@ enum ProfileGenerator {
     }
 
     // MARK: - 店铺名：邮箱前 8 位 + 随机 2 小写字母 + 随机 2 位数字
+    // 首字母大写：导入时邮箱被统一转成小写，直接用前 8 位会得到 goodpastqz42
+    // 这种全小写的名字，看起来不像店名；capitalized 后是 Goodpastqz42
 
     static func makeStoreName(_ email: String) -> String {
         let local = email.split(separator: "@", maxSplits: 1).first.map(String.init) ?? email
@@ -91,10 +93,18 @@ enum ProfileGenerator {
             (v.value >= 65 && v.value <= 90) ||
             (v.value >= 97 && v.value <= 122)
         }.map { Character($0) })
-        let base = cleaned.isEmpty ? "shop" : String(cleaned.prefix(8))
+        let base = cleaned.isEmpty ? "Shop" : String(cleaned.prefix(8)).capitalized
         let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
         let letters = (0..<2).compactMap { _ in alphabet.randomElement() }.map(String.init).joined()
         return base + letters + String(Int.random(in: 10...99))
+    }
+
+    /// 旧版本生成的店铺名全是小写（因为导入时邮箱被转小写）。
+    /// 前缀里有字母的，重新生成一次把首字母补成大写；纯数字前缀不动，避免每次重建都换名字。
+    static func storeNameIsFlatLowercase(_ name: String, email: String) -> Bool {
+        guard !name.isEmpty, name == name.lowercased() else { return false }
+        let local = email.split(separator: "@", maxSplits: 1).first.map(String.init) ?? email
+        return local.unicodeScalars.contains { $0.value >= 97 && $0.value <= 122 }
     }
 
     // MARK: - 接码文件：手机号 + http 链接
