@@ -14,6 +14,7 @@ struct RegistrationView: View {
     @State private var pendingURLs: [URL] = []
     @State private var showingImportChoice = false
     @State private var showingClearConfirm = false
+    @State private var showingJump = false
 
     private var appVersion: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -73,6 +74,11 @@ struct RegistrationView: View {
             }
             .sheet(isPresented: $showingSettings) {
                 SettingsView().environmentObject(store)
+            }
+            .sheet(isPresented: $showingJump) {
+                PageJumpSheet(profiles: store.profiles, current: page) { idx in
+                    page = idx
+                }
             }
             .sheet(isPresented: $showingShare) {
                 if let url = shareURL {
@@ -322,8 +328,23 @@ struct RegistrationView: View {
                     Text("…").font(.caption2).foregroundStyle(.secondary)
                 }
             }
-            Text("第 \(store.profiles.isEmpty ? 0 : page + 1) / \(store.profiles.count) 页")
-                .font(.caption2.weight(.semibold))
+            HStack(spacing: 3) {
+                Text("第 \(store.profiles.isEmpty ? 0 : page + 1) / \(store.profiles.count) 页")
+                    .font(.caption2.weight(.semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.accentColor.opacity(0.13))
+            .clipShape(Capsule())
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !store.profiles.isEmpty else { return }
+                dismissKeyboard()
+                showingJump = true
+            }
             Spacer(minLength: 4)
         }
         .padding(.horizontal, 14)
@@ -483,6 +504,150 @@ struct RegistrationView: View {
     private func dismissKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
                                         to: nil, from: nil, for: nil)
+    }
+}
+
+// MARK: - 跳到指定页
+
+/// 点页码弹出的面板：上面输页码直接跳，下面整张列表点哪行跳哪页。
+private struct PageJumpSheet: View {
+    let profiles: [RegistrationProfile]
+    let current: Int
+    let onJump: (Int) -> Void
+
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var typedIndex: Int? {
+        guard let n = Int(text.trimmingCharacters(in: .whitespaces)),
+              n >= 1, n <= profiles.count else { return nil }
+        return n - 1
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("跳到第几页")
+                    .font(.headline)
+                Spacer()
+                Button("关闭") { presentationMode.wrappedValue.dismiss() }
+                    .font(.subheadline)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 10)
+
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "number")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("1 - \(profiles.count)", text: $text)
+                        .keyboardType(.numberPad)
+                        .font(.system(size: 15, design: .monospaced))
+                        .focused($focused)
+                    if !text.isEmpty {
+                        Button {
+                            text = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .cornerRadius(9)
+
+                Button("跳转") {
+                    if let idx = typedIndex { jump(idx) }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .disabled(typedIndex == nil)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+
+            HStack(spacing: 8) {
+                quickButton("首页") { jump(0) }
+                quickButton("上一页") { jump(current - 1) }
+                quickButton("下一页") { jump(current + 1) }
+                quickButton("末页") { jump(profiles.count - 1) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+
+            Divider()
+
+            ScrollViewReader { sp in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(profiles.indices, id: \.self) { i in
+                            row(i)
+                                .contentShape(Rectangle())
+                                .onTapGesture { jump(i) }
+                                .id(i)
+                        }
+                    }
+                }
+                .onAppear {
+                    // 等列表完成布局再滚到当前页，否则第一次打开会停在顶部
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        sp.scrollTo(current, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ i: Int) -> some View {
+        let p = profiles[i]
+        let done = AppStore.isRealCode(p.mailCode) && AppStore.isRealCode(p.phoneCode)
+        return HStack(spacing: 8) {
+            Text("\(i + 1)")
+                .font(.system(size: 12, weight: i == current ? .bold : .regular,
+                              design: .monospaced))
+                .foregroundStyle(i == current ? Color.accentColor : .secondary)
+                .frame(width: 34, alignment: .trailing)
+            Text(p.email.isEmpty ? "（无邮箱）" : p.email)
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .foregroundStyle(i == current ? Color.accentColor : .primary)
+            Spacer(minLength: 4)
+            Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 12))
+                .foregroundStyle(done ? Color.green : Color.secondary.opacity(0.35))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background(i == current
+                    ? Color.accentColor.opacity(0.08)
+                    : Color(uiColor: .systemBackground))
+    }
+
+    private func quickButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
+    private func jump(_ i: Int) {
+        guard i >= 0, i < profiles.count else { return }
+        focused = false
+        onJump(i)
+        presentationMode.wrappedValue.dismiss()
     }
 }
 
