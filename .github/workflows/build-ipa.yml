@@ -5,6 +5,9 @@ on:
   push:
     branches: [main, master]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     # 公开仓库 Actions 免费，Intel 池不再受额度限制；
@@ -79,3 +82,15 @@ jobs:
           path: MailHub.ipa
           if-no-files-found: error
           retention-days: 30
+
+      # Artifact 下载要登录，Release 资产任何人可下载；
+      # 本地打包脚本直接从这里取 CI 产物
+      - name: Publish IPA as a release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" MailHub.ipa \
+            --title "build-${{ github.run_number }}" \
+            --notes "自动构建：$(date -u +%Y-%m-%dT%H:%MZ)" || \
+          gh release upload "$TAG" MailHub.ipa --clobber
