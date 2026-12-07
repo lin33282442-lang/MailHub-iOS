@@ -677,6 +677,9 @@ final class AppStore: ObservableObject {
             if !zip.isEmpty { usedZips.insert(zip) }
 
             let keptStore = old?.storeName ?? ""
+            let newPhone = link?.phone ?? ""
+            // 重新导入后手机号可能换人了：号一变，旧的手机码就不属于这个号，不能留
+            let keptPhoneCode = (old?.phone == newPhone) ? (old?.phoneCode ?? "") : ""
             built.append(RegistrationProfile(
                 index: i + 1,
                 name: ProfileGenerator.nameFromEmail(account.email),
@@ -684,10 +687,10 @@ final class AppStore: ObservableObject {
                     ? ProfileGenerator.makeStoreName(account.email) : keptStore,
                 email: account.email,
                 zip: zip,
-                phone: link?.phone ?? "",
+                phone: newPhone,
                 smsURL: link?.url ?? "",
                 mailCode: old?.mailCode ?? "",
-                phoneCode: old?.phoneCode ?? ""
+                phoneCode: keptPhoneCode
             ))
         }
         profiles = built
