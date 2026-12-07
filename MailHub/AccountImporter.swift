@@ -64,8 +64,9 @@ enum AccountImporter {
 
             if tail.contains("----") {
                 // 主格式：按 ---- 拆成多段
-                let parts = tail.split(separator: "----", omittingEmptySubsequences: true)
-                    .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                // 多字符分隔符的 split 是 iOS 16 才有的，老系统上用 components
+                let parts = tail.components(separatedBy: "----")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
 
                 password = parts.first ?? ""
