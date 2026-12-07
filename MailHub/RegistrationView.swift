@@ -409,32 +409,47 @@ struct RegistrationView: View {
         .cornerRadius(14)
     }
 
-    // MARK: - 一键导出（双码 xlsx + 未取码 TXT）
+    // MARK: - 一键导出（已取码 / 全部店铺 xlsx + 未取码 TXT）
 
-    private var readyCount: Int {
-        store.profiles.filter {
-            AppStore.isRealCode($0.mailCode) && AppStore.isRealCode($0.phoneCode)
-        }.count
+    /// 有邮箱码就算可取：手机码没取到也照样导出，只是手机号另存 TXT
+    private var mailReadyCount: Int {
+        store.profiles.filter { AppStore.isRealCode($0.mailCode) }.count
     }
 
     private var exportBar: some View {
         VStack(spacing: 3) {
-            Button {
-                exportDualCode()
-            } label: {
-                Label("导出双码店铺 · \(readyCount)", systemImage: "square.and.arrow.up")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity)
+            HStack(spacing: 8) {
+                Button {
+                    exportStores(mailReadyOnly: true)
+                } label: {
+                    Label("导出已取码 · \(mailReadyCount)", systemImage: "square.and.arrow.up")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(mailReadyCount > 0 ? Color.green : Color.secondary)
+                .controlSize(.regular)
+                .disabled(mailReadyCount == 0)
+
+                Button {
+                    exportStores(mailReadyOnly: false)
+                } label: {
+                    Label("全部店铺 · \(store.profiles.count)", systemImage: "tray.full")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.blue)
+                .controlSize(.regular)
+                .disabled(store.profiles.isEmpty)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(readyCount > 0 ? Color.green : Color.secondary)
-            .controlSize(.regular)
-            .disabled(store.profiles.isEmpty)
 
             Text(store.exportNotice.isEmpty
-                 ? "只导双码齐全的店铺；没取到手机码的号自动存 TXT，不弹窗"
+                 ? "有邮箱码就能导出；没取到手机码的号自动存 TXT，不弹窗"
                  : store.exportNotice)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -446,9 +461,9 @@ struct RegistrationView: View {
         .padding(.bottom, 2)
     }
 
-    private func exportDualCode() {
+    private func exportStores(mailReadyOnly: Bool) {
         dismissKeyboard()
-        let result = store.exportReadyProfiles()
+        let result = store.exportProfiles(requireMailCode: mailReadyOnly)
         if let url = result.xlsx {
             shareURL = url
             showingShare = true

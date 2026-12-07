@@ -78,7 +78,7 @@ final class AppStore: ObservableObject {
     @Published var ipRefreshOK: Bool? = nil
     /// 最近一次导出的 xlsx 路径
     @Published var exportURL: URL?
-    /// 导出双码资料后的一行结果提示（不弹窗，直接印在按钮下方）
+    /// 导出资料后的一行结果提示（不弹窗，直接印在按钮下方）
     @Published var exportNotice = ""
 
     /// 注册统一密码，不再记录每个邮箱的原始密码
@@ -694,7 +694,7 @@ final class AppStore: ObservableObject {
         saveProfiles()
         appendLog("已生成 \(built.count) 个店铺资料（邮箱 \(accounts.count) / 接码 \(phoneLinks.count)）")
         // 不再自动生成「导入窗口」表格：导入 TXT 只负责生成资料，
-        // 要表格请手动点「导出双码店铺」或菜单里的「重新导出导入表格」。
+        // 要表格请手动点「导出已取码 / 全部店铺」或菜单里的「重新导出导入表格」。
     }
 
     // MARK: - 代理设置 / 导出导入表
@@ -844,75 +844,82 @@ final class AppStore: ObservableObject {
         }
     }
 
-    /// 一次「导出双码」的结果，给界面显示用
+    /// 一次导出的结果，给界面显示用
     struct ReadyExportResult {
         var xlsx: URL?
         var txt: URL?
-        /// 双码齐全、已写进 xlsx 的店铺数
-        var dualCount = 0
+        /// 已写进 xlsx 的店铺数
+        var exportedCount = 0
+        /// 这次导的是不是「全部店铺」
+        var isAll = false
         /// 没取到手机码、手机号已静默写进 TXT 的条数
         var missingPhoneCount = 0
-        /// 手机码有、邮箱码没取到的店铺数（不进 xlsx，也不进 TXT）
-        var mailOnlyCount = 0
+        /// 因为还没取到邮箱码被跳过的店铺数（只有「已取码」导出才有）
+        var skippedNoMailCode = 0
 
         var summary: String {
             var parts: [String] = []
-            if dualCount > 0 { parts.append("双码 \(dualCount) 个已导出") }
-            else { parts.append("暂无双码齐全的店铺") }
-            if missingPhoneCount > 0 { parts.append("未取码 \(missingPhoneCount) 个号已静默存 TXT") }
-            if mailOnlyCount > 0 { parts.append("另有 \(mailOnlyCount) 个只缺邮箱码") }
+            if exportedCount > 0 {
+                parts.append(isAll ? "全部 \(exportedCount) 个店铺已导出"
+                                   : "已取邮箱码 \(exportedCount) 个已导出")
+            } else {
+                parts.append(isAll ? "暂无可导出的店铺" : "还没有取到邮箱码的店铺")
+            }
+            if missingPhoneCount > 0 { parts.append("缺手机码 \(missingPhoneCount) 个号已存 TXT") }
+            if skippedNoMailCode > 0 { parts.append("另有 \(skippedNoMailCode) 个还没邮箱码") }
             return parts.joined(separator: " · ")
         }
     }
 
     /// 一键导出：
-    /// 1. 双码齐全的店铺 → 按「比特导入窗口」模板生成 xlsx（可直接导入）
-    /// 2. 没取到手机码的手机号 → **静默**写成 TXT（不弹面板、不打断当前操作）
+    /// 1. 取到邮箱码的店铺（缺手机码也算）或全部店铺 → 按「比特导入窗口」模板生成 xlsx
+    /// 2. 这批里没取到手机码的手机号 → **静默**写成 TXT（不弹面板、不打断当前操作）
     @discardableResult
-    func exportReadyProfiles() -> ReadyExportResult {
+    func exportProfiles(requireMailCode: Bool) -> ReadyExportResult {
         var result = ReadyExportResult()
+        result.isAll = !requireMailCode
         guard !profiles.isEmpty else {
             exportNotice = "还没有店铺资料"
             appendLog("没有资料可导出")
             return result
         }
 
-        let ready = profiles.filter {
-            Self.isRealCode($0.mailCode) && Self.isRealCode($0.phoneCode)
-        }
-        let missingPhone = profiles.filter {
+        // 「已取码」只认邮箱码：手机码没取到的也导出，只是手机号另存 TXT
+        let chosen = requireMailCode
+            ? profiles.filter { Self.isRealCode($0.mailCode) }
+            : profiles
+        let missingPhone = chosen.filter {
             !Self.isRealCode($0.phoneCode)
                 && !$0.phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        let mailOnly = profiles.filter {
-            Self.isRealCode($0.phoneCode) && !Self.isRealCode($0.mailCode)
-        }
-        result.dualCount = ready.count
+        result.exportedCount = chosen.count
         result.missingPhoneCount = missingPhone.count
-        result.mailOnlyCount = mailOnly.count
+        result.skippedNoMailCode = requireMailCode ? profiles.count - chosen.count : 0
 
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmm"
         let stamp = formatter.string(from: Date())
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let tag = requireMailCode ? "已取邮箱码" : "全部店铺"
 
-        // 1) 双码齐全 → 模板 xlsx
-        if !ready.isEmpty {
+        // 1) 选中的店铺 → 模板 xlsx
+        if !chosen.isEmpty {
             let data = XLSXExporter.make(
-                profiles: ready,
+                profiles: chosen,
                 proxy: proxyInfo.trimmingCharacters(in: .whitespacesAndNewlines),
                 refreshURL: refreshURL.trimmingCharacters(in: .whitespacesAndNewlines),
                 password: AppStore.registrationPassword)
-            let name = "比特导入窗口_双码_\(stamp).xlsx"
+            let name = "比特导入窗口_\(tag)_\(stamp).xlsx"
             let url = dir.appendingPathComponent(name)
             do {
                 try data.write(to: url, options: .atomic)
                 // 固定名字的「最新」一份，文件 App 里一眼能找到
-                try? data.write(to: dir.appendingPathComponent("比特导入窗口_双码.xlsx"), options: .atomic)
-                pruneOldExports(in: dir, keeping: url, prefix: "比特导入窗口_双码_")
+                try? data.write(to: dir.appendingPathComponent("比特导入窗口_\(tag).xlsx"),
+                                options: .atomic)
+                pruneOldExports(in: dir, keeping: url, prefix: "比特导入窗口_\(tag)_")
                 exportURL = url
                 result.xlsx = url
-                appendLog("✓ 已导出 \(name)（\(ready.count) 行，仅双码齐全）")
+                appendLog("✓ 已导出 \(name)（\(chosen.count) 行，\(requireMailCode ? "仅已取邮箱码" : "全部店铺")）")
             } catch {
                 appendLog("✗ 导出失败：\(error.localizedDescription)")
             }
@@ -939,8 +946,10 @@ final class AppStore: ObservableObject {
         }
 
         exportNotice = result.summary
-        if result.dualCount == 0 && result.missingPhoneCount == 0 && result.mailOnlyCount == 0 {
-            exportNotice = "还没有取到码的店铺：先点「收取双码」再导出"
+        if result.exportedCount == 0 {
+            exportNotice = requireMailCode
+                ? "还没有取到邮箱码的店铺：先点「取邮箱码」"
+                : "还没有店铺资料"
         }
         return result
     }
